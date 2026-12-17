@@ -28,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Destination(val label: String) {
     HOME("Home"),
@@ -642,7 +643,8 @@ class AppState(
         scope.launch {
           try {
             val localVersion = downloads.localVersion(game.id)
-            val manifestResult = io { api.createDownloadSession(current, game.id) }
+            Log.i("GameVerse", "playGame stage=download-session")
+            val manifestResult = withTimeoutOrNull(20_000) { io { api.createDownloadSession(current, game.id) } } ?: ApiResult.Err("Download session timed out")
             val manifest = when (manifestResult) {
                 is ApiResult.Ok -> manifestResult.value
                 is ApiResult.Err -> {
@@ -656,7 +658,8 @@ class AppState(
             // Merge it in for the same version so it is format-checked and
             // persisted with the package. Failure here is not fatal: the
             // SHA-256 content-hash check still gates installation.
-            val signedManifest = when (val m = io { api.packageManifest(game.id) }) {
+            Log.i("GameVerse", "playGame stage=package-manifest version=" + manifest.packageVersion + " size=" + manifest.packageSize)
+            val signedManifest = when (val m = withTimeoutOrNull(20_000) { io { api.packageManifest(game.id) } } ?: ApiResult.Err("Package manifest timed out")) {
                 is ApiResult.Ok ->
                     if (m.value.packageVersion == manifest.packageVersion) {
                         manifest.copy(signature = m.value.signature, signatureEd25519 = m.value.signatureEd25519, signaturePublicKeyHex = m.value.signaturePublicKeyHex, contentHash = manifest.contentHash ?: m.value.contentHash)
@@ -681,16 +684,18 @@ class AppState(
                 message = "Cached package failed verification — downloading again"
             }
             downloadProgress = DownloadProgress(game.id, 0, signedManifest.packageSize)
-            val result = io {
+            Log.i("GameVerse", "playGame stage=download url=" + signedManifest.downloadUrl)
+            val result = withTimeoutOrNull(120_000) { io {
                 downloads.download(signedManifest, current) { progress ->
                     scope.launch { downloadProgress = progress }
                 }
-            }
+            } } ?: DownloadResult.Failure("Download timed out — try again")
             downloadProgress = null
             when (result) {
                 is DownloadResult.Success -> {
-                    io { api.recordInstall(current, game.id, result.version, result.sizeBytes) }
+                    withTimeoutOrNull(10_000) { io { api.recordInstall(current, game.id, result.version, result.sizeBytes) } }
                     refreshInstalled()
+                    Log.i("GameVerse", "playGame stage=launch")
                     launchNative(game, result.file.absolutePath, signedManifest.entryScene)
                 }
                 is DownloadResult.Failure -> message = result.message
