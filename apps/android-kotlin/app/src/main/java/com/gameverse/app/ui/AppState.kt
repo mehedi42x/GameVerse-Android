@@ -10,7 +10,11 @@ import com.gameverse.app.data.download.GameDownloadManager
 import com.gameverse.app.data.model.ApiResult
 import com.gameverse.app.data.model.FriendsState
 import com.gameverse.app.data.model.Game
+import com.gameverse.app.data.favorites.FavoritesStore
+import com.gameverse.app.data.model.GvNotification
+import com.gameverse.app.data.model.GvTransaction
 import com.gameverse.app.data.model.InstalledGame
+import com.gameverse.app.data.model.InventoryEntry
 import com.gameverse.app.data.model.User
 import com.gameverse.app.data.model.UserSearchResult
 import com.gameverse.app.data.remote.GameVerseApi
@@ -43,6 +47,7 @@ class AppState(
     private val tokenStore: TokenStore,
     private val downloads: GameDownloadManager,
     private val settingsStore: SettingsStore,
+    private val favoritesStore: FavoritesStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -60,6 +65,29 @@ class AppState(
         private set
     var gvBalance by mutableStateOf<Long?>(null)
         private set
+    var notifications by mutableStateOf<List<GvNotification>>(emptyList())
+        private set
+    var notificationsTotal by mutableStateOf(0)
+        private set
+    var unreadNotifications by mutableStateOf(0)
+        private set
+    var notificationsUnavailable by mutableStateOf(false)
+        private set
+    var notificationsLoading by mutableStateOf(false)
+        private set
+    var transactions by mutableStateOf<List<GvTransaction>>(emptyList())
+        private set
+    var transactionsLoading by mutableStateOf(false)
+        private set
+    var transactionsLoaded by mutableStateOf(false)
+        private set
+    var inventory by mutableStateOf<List<InventoryEntry>>(emptyList())
+        private set
+    var inventoryLoading by mutableStateOf(false)
+        private set
+    /** Local-only favorite game ids (no backend endpoint exists). */
+    var favoriteIds by mutableStateOf<Set<String>>(favoritesStore.load())
+        private set
     var settings by mutableStateOf(settingsStore.load())
         private set
 
@@ -68,6 +96,12 @@ class AppState(
     var showAuth by mutableStateOf(false)
         private set
     var showSettings by mutableStateOf(false)
+        private set
+    var showNotifications by mutableStateOf(false)
+        private set
+    var showTransactions by mutableStateOf(false)
+        private set
+    var showInventory by mutableStateOf(false)
         private set
     var loading by mutableStateOf(false)
         private set
@@ -81,9 +115,15 @@ class AppState(
     /**
      * Set by MainActivity: opens the landscape native host
      * (GameActivity) after a launch request is accepted natively.
-     * (packagePath, entryScene, character, title)
+     * (packagePath, entryScene, character, title, gameId)
      */
-    var onLaunchGame: ((String, String, String, String) -> Unit)? = null
+    var onLaunchGame: ((String, String, String, String, String) -> Unit)? = null
+
+    /** Set by MainActivity: Android share sheet for a game. */
+    var onShareGame: ((Game) -> Unit)? = null
+
+    /** Set by MainActivity: browser intent to Developer Studio (website). */
+    var onOpenStudio: (() -> Unit)? = null
 
     fun start(deepLinkGameId: String? = null) {
         token = tokenStore.load()
@@ -100,6 +140,7 @@ class AppState(
         destination = to
         selectedGame = null
         showSettings = false
+        closeOverlays()
         when (to) {
             Destination.HOME, Destination.DISCOVER -> refreshGames()
             Destination.GAMES -> if (isSignedIn) refreshInstalled()
@@ -119,15 +160,93 @@ class AppState(
     fun openSettings() {
         showSettings = true
         selectedGame = null
+        closeOverlays()
     }
 
     fun closeSettings() {
         showSettings = false
     }
 
+    private fun closeOverlays() {
+        showNotifications = false
+        showTransactions = false
+        showInventory = false
+    }
+
+    fun openNotifications() {
+        if (!isSignedIn) { openAuth(); return }
+        showNotifications = true
+        showTransactions = false
+        showInventory = false
+        showSettings = false
+        selectedGame = null
+        refreshNotifications()
+    }
+
+    fun closeNotifications() { showNotifications = false }
+
+    /** Wallet detail + GV transaction history (economy ledger). */
+    fun openTransactions() {
+        if (!isSignedIn) { openAuth(); return }
+        showTransactions = true
+        showNotifications = false
+        showInventory = false
+        showSettings = false
+        selectedGame = null
+        refreshTransactions()
+    }
+
+    fun closeTransactions() { showTransactions = false }
+
+    fun openInventory() {
+        if (!isSignedIn) { openAuth(); return }
+        showInventory = true
+        showNotifications = false
+        showTransactions = false
+        showSettings = false
+        selectedGame = null
+        refreshInventory()
+    }
+
+    fun closeInventory() { showInventory = false }
+
+    fun shareGame(game: Game) {
+        val sharer = onShareGame
+        if (sharer == null) {
+            message = "Share link: gameverse://game/${game.id}"
+        } else {
+            sharer(game)
+        }
+    }
+
+    fun openDeveloperStudio() {
+        val opener = onOpenStudio
+        if (opener == null) {
+            message = "Developer Studio opens on the GameVerse website."
+        } else {
+            opener()
+        }
+    }
+
+    fun isFavorite(gameId: String): Boolean = gameId in favoriteIds
+
+    /** Toggle + persist locally; returns the new favorite state. */
+    fun toggleFavorite(game: Game): Boolean {
+        val nowFavorite = game.id !in favoriteIds
+        favoriteIds = if (nowFavorite) favoriteIds + game.id else favoriteIds - game.id
+        favoritesStore.save(favoriteIds)
+        message = if (nowFavorite) {
+            "Added ${game.title} to favorites"
+        } else {
+            "Removed ${game.title} from favorites"
+        }
+        return nowFavorite
+    }
+
     fun openGame(game: Game) {
         selectedGame = game
         showSettings = false
+        closeOverlays()
     }
 
     fun closeGame() {
@@ -166,6 +285,10 @@ class AppState(
                         is ApiResult.Ok -> gvBalance = wallet.value
                         is ApiResult.Err -> gvBalance = null
                     }
+                    when (val unread = io { api.unreadNotificationCount(current) }) {
+                        is ApiResult.Ok -> unreadNotifications = unread.value
+                        is ApiResult.Err -> Unit // keep last known count
+                    }
                 }
                 is ApiResult.Err -> {
                     // Stored token no longer valid: fail closed to signed-out.
@@ -193,6 +316,143 @@ class AppState(
                 is ApiResult.Ok -> friends = result.value
                 is ApiResult.Err -> message = result.message
             }
+        }
+    }
+
+    fun refreshNotifications() {
+        val current = token ?: return
+        scope.launch {
+            notificationsLoading = true
+            when (val result = io { api.notifications(current, 50, 0) }) {
+                is ApiResult.Ok -> {
+                    notifications = result.value.notifications
+                    notificationsTotal = result.value.total
+                    unreadNotifications = result.value.unreadCount
+                    notificationsUnavailable = result.value.unavailable
+                }
+                is ApiResult.Err -> message = result.message
+            }
+            notificationsLoading = false
+        }
+    }
+
+    fun loadMoreNotifications() {
+        val current = token ?: return
+        if (notificationsLoading || notifications.size >= notificationsTotal) return
+        scope.launch {
+            notificationsLoading = true
+            when (val result = io {
+                api.notifications(current, 50, notifications.size)
+            }) {
+                is ApiResult.Ok -> {
+                    val known = notifications.map { it.id }.toSet()
+                    notifications = notifications +
+                        result.value.notifications.filter { it.id !in known }
+                    notificationsTotal = result.value.total
+                    unreadNotifications = result.value.unreadCount
+                }
+                is ApiResult.Err -> message = result.message
+            }
+            notificationsLoading = false
+        }
+    }
+
+    fun markNotificationRead(notification: GvNotification) {
+        if (notification.isRead) return
+        val current = token ?: return
+        scope.launch {
+            when (val result = io { api.markNotificationRead(current, notification.id) }) {
+                is ApiResult.Ok -> {
+                    notifications = notifications.map {
+                        if (it.id == notification.id) it.copy(isRead = true) else it
+                    }
+                    unreadNotifications = result.value
+                }
+                is ApiResult.Err -> message = result.message
+            }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val current = token ?: return
+        scope.launch {
+            when (val result = io { api.markAllNotificationsRead(current) }) {
+                is ApiResult.Ok -> {
+                    notifications = notifications.map { it.copy(isRead = true) }
+                    unreadNotifications = result.value
+                }
+                is ApiResult.Err -> message = result.message
+            }
+        }
+    }
+
+    fun refreshTransactions() {
+        val current = token ?: return
+        scope.launch {
+            transactionsLoading = true
+            when (val wallet = io { api.gvWalletBalance(current) }) {
+                is ApiResult.Ok -> gvBalance = wallet.value
+                is ApiResult.Err -> Unit
+            }
+            when (val result = io { api.gvTransactions(current) }) {
+                is ApiResult.Ok -> {
+                    transactions = result.value
+                    transactionsLoaded = true
+                }
+                is ApiResult.Err -> message = result.message
+            }
+            transactionsLoading = false
+        }
+    }
+
+    /**
+     * Inventory from real data only: installed-game records, the package
+     * actually downloaded on this device, and each game's cloud save.
+     * Item lines come solely from item-like keys in the game's own save.
+     */
+    fun refreshInventory() {
+        val current = token ?: return
+        scope.launch {
+            inventoryLoading = true
+            val installed = when (val result = io { api.installedGames(current) }) {
+                is ApiResult.Ok -> result.value.also { installedGames = it }
+                is ApiResult.Err -> {
+                    message = result.message
+                    installedGames
+                }
+            }
+            inventory = installed.map { entry ->
+                val localFile = downloads.localPackageFile(entry.gameId)
+                when (val save = io { api.cloudSave(current, entry.gameId) }) {
+                    is ApiResult.Ok -> InventoryEntry(
+                        gameId = entry.gameId,
+                        title = entry.title,
+                        installedVersion = entry.version,
+                        updateAvailable = entry.updateAvailable,
+                        packageSize = entry.packageSize,
+                        downloadedOnDevice = localFile != null,
+                        localVersion = downloads.localVersion(entry.gameId),
+                        saveVersion = save.value.version.takeIf { it > 0 },
+                        saveUpdatedAt = save.value.updatedAt,
+                        saveItemLines = saveItemLines(save.value.save),
+                        saveError = null,
+                    )
+                    is ApiResult.Err -> InventoryEntry(
+                        gameId = entry.gameId,
+                        title = entry.title,
+                        installedVersion = entry.version,
+                        updateAvailable = entry.updateAvailable,
+                        packageSize = entry.packageSize,
+                        downloadedOnDevice = localFile != null,
+                        localVersion = downloads.localVersion(entry.gameId),
+                        saveVersion = null,
+                        saveUpdatedAt = null,
+                        saveItemLines = emptyList(),
+                        saveError = save.message,
+                    )
+                }
+            }
+            inventoryLoading = false
         }
     }
 
@@ -260,6 +520,13 @@ class AppState(
         friends = null
         installedGames = emptyList()
         searchResults = emptyList()
+        notifications = emptyList()
+        notificationsTotal = 0
+        unreadNotifications = 0
+        transactions = emptyList()
+        transactionsLoaded = false
+        inventory = emptyList()
+        closeOverlays()
         tokenStore.clear()
     }
 
@@ -381,7 +648,7 @@ class AppState(
             val signedManifest = when (val m = io { api.packageManifest(game.id) }) {
                 is ApiResult.Ok ->
                     if (m.value.packageVersion == manifest.packageVersion) {
-                        manifest.copy(signature = m.value.signature)
+                        manifest.copy(signature = m.value.signature, signatureEd25519 = m.value.signatureEd25519, signaturePublicKeyHex = m.value.signaturePublicKeyHex, contentHash = manifest.contentHash ?: m.value.contentHash)
                     } else {
                         manifest
                     }
@@ -442,7 +709,7 @@ class AppState(
         val opener = onLaunchGame
         message = when {
             launched && opener != null -> {
-                opener(packagePath, entryScene, character, game.title)
+                opener(packagePath, entryScene, character, game.title, game.id)
                 "Opening native host for ${game.title} — scene + " +
                     "runtime kernel loaded natively."
             }
@@ -456,20 +723,87 @@ class AppState(
 
     /**
      * Settings entry to verify the native host (Vulkan surface, input,
-     * AAudio) without a downloaded game. Same honest MVP scene.
+     * AAudio). Previously this always launched the empty-package MVP
+     * stub scene, which proved nothing about a real game. Now it
+     * prefers the first installed game whose package is actually
+     * downloaded on this device and launches that real package (with
+     * its game id, so room/voice wiring is exercised too); only when
+     * no downloaded package exists does it fall back to the MVP scene,
+     * and the message says so honestly.
      */
     fun openNativeHostTest() {
         val character = user?.characterType ?: "boy"
-        if (!NativeRuntime.launchGame("", "", character)) {
-            message = "Native host unavailable (${NativeRuntime.version()})"
-            return
-        }
         val opener = onLaunchGame
         if (opener == null) {
             message = "Native host opener is not wired."
             return
         }
-        opener("", "", character, "Native host test")
+        val installed = installedGames.firstOrNull {
+            downloads.localPackageFile(it.gameId) != null
+        }
+        if (installed != null) {
+            val file = downloads.localPackageFile(installed.gameId)!!
+            // Entry scene is declared by the package manifest; the
+            // native loader reads it from the package when blank for
+            // v2 containers and defaults scenes/main.scene for v1.
+            if (!NativeRuntime.launchGame(file.absolutePath, "", character)) {
+                message = "Native host rejected ${installed.title} " +
+                    "(${NativeRuntime.version()})"
+                return
+            }
+            opener(
+                file.absolutePath, "", character,
+                "${installed.title} (host test)", installed.gameId,
+            )
+            message = "Native host test with downloaded ${installed.title} " +
+                "v${installed.version}."
+            return
+        }
+        if (!NativeRuntime.launchGame("", "", character)) {
+            message = "Native host unavailable (${NativeRuntime.version()})"
+            return
+        }
+        opener("", "", character, "Native host test", "")
+        message = "No downloaded game on this device — showing the " +
+            "built-in MVP test scene only."
+    }
+
+    /**
+     * Item-like entries a game's own cloud save declares. Only known
+     * container keys are read; values are summarized (name/count when
+     * present), never invented. Capped so a huge save cannot flood UI.
+     */
+    private fun saveItemLines(save: org.json.JSONObject?): List<String> {
+        if (save == null) return emptyList()
+        val lines = mutableListOf<String>()
+        for (key in listOf("inventory", "items", "bag", "decorations", "ownedItems")) {
+            val array = save.optJSONArray(key) ?: continue
+            for (i in 0 until minOf(array.length(), 20)) {
+                val item = array.optJSONObject(i)
+                lines += if (item != null) {
+                    val name = item.optString("name").ifEmpty {
+                        item.optString("id").ifEmpty {
+                            item.optString("itemId").ifEmpty { "$key entry" }
+                        }
+                    }
+                    val count = item.optInt("count", item.optInt("quantity", 0))
+                    if (count > 1) "$name ×$count" else name
+                } else {
+                    array.optString(i).ifEmpty { "$key entry" }
+                }
+                if (lines.size >= 40) return lines
+            }
+            val obj = save.optJSONObject(key)
+            if (obj != null) {
+                val keys = obj.keys()
+                while (keys.hasNext() && lines.size < 40) {
+                    val name = keys.next()
+                    val count = obj.optInt(name, 0)
+                    lines += if (count > 1) "$name ×$count" else name
+                }
+            }
+        }
+        return lines
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
