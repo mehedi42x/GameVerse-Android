@@ -1,0 +1,88 @@
+{
+  "compatibleWith": {
+    "GameVerse-Backend": "API contract in docs/COMPATIBILITY.md (gameverse-api)",
+    "GameVerse-Engine": "0.1.0 (native runtime, platform/android)",
+    "GameVerse-SDK": "0.1.0 (.gvpkg format v2, ABI v1)",
+    "GameVerse-Web": "download page links the APK artifact/release"
+  },
+  "extractedFrom": "Gameverse (monorepo) 2026-12-17",
+  "modules": [
+    {
+      "dependsOn": [
+        "shared-types",
+        "game-runtime",
+        "asset-manager",
+        "game-package",
+        "ts-engine"
+      ],
+      "name": "android-app",
+      "path": "apps/android/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [],
+      "name": "android-kotlin",
+      "path": "apps/android-kotlin/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [],
+      "name": "shared-types",
+      "path": "packages/shared-types/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [
+        "shared-types"
+      ],
+      "name": "ts-engine",
+      "path": "engine/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [
+        "shared-types",
+        "ts-engine"
+      ],
+      "name": "game-runtime",
+      "path": "packages/game-runtime/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [
+        "shared-types"
+      ],
+      "name": "asset-manager",
+      "path": "packages/asset-manager/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [
+        "shared-types",
+        "game-sdk"
+      ],
+      "name": "game-package",
+      "path": "packages/game-package/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [],
+      "name": "docs",
+      "path": "docs/",
+      "version": "0.1.0"
+    },
+    {
+      "dependsOn": [
+        "shared-types"
+      ],
+      "name": "game-sdk",
+      "path": "packages/game-sdk/",
+      "version": "0.1.0"
+    }
+  ],
+  "releaseTagConvention": "v<version>",
+  "repo": "GameVerse Android",
+  "tagConvention": "<module>/v<version>",
+  "version": "0.1.0",
+  "versioning": "semver-per-module"
+}
