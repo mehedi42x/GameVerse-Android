@@ -131,6 +131,11 @@ class VulkanRenderer {
   bool uploadCharacter(std::string& error);
   void destroySwapchainObjects();
   void destroySceneGpuObjects();
+  // Pipeline/resource creation was rejected by the driver: release
+  // swapchain+surface and enter State::Unavailable so the Kotlin
+  // layer draws its CPU fallback frame (lockCanvas) instead of an
+  // error panel over a Vulkan-owned surface.
+  void enterCpuFallback(const std::string& reason);
 
   Impl* impl_;  // Vulkan handles; defined in the .cpp
   State state_ = State::Uninitialized;
