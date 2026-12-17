@@ -478,10 +478,11 @@ inline bool packBones(const std::vector<std::array<float, 16>>& bones,
                       std::array<float, kMaxGpuJoints * 16>& out) {
   if (bones.empty() || bones.size() > std::size_t(kMaxGpuJoints))
     return false;
-  for (int j = 0; j < kMaxGpuJoints; j++) {
-    float* dst = &out[std::size_t(j) * 16];
-    if (j < int(bones.size())) {
-      std::memcpy(dst, bones[std::size_t(j)].data(), 64);
+  static_assert(kMaxGpuJoints * 16 == 1024, "bone UBO is 64 mat4");
+  for (std::size_t j = 0; j < out.size() / 16; j++) {
+    float* dst = &out[j * 16];
+    if (j < bones.size()) {
+      std::memcpy(dst, bones[j].data(), 64);
     } else {
       std::memset(dst, 0, 64);
       dst[0] = dst[5] = dst[10] = dst[15] = 1.f;

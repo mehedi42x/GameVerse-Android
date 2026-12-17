@@ -85,7 +85,7 @@ struct QuestState {
 
 class Kernel {
  public:
-  explicit Kernel(KernelLimits limits = {}) : limits_(limits) {}
+  explicit Kernel(const KernelLimits& limits = {}) : limits_(limits) {}
 
   // Load scene.runtime from a full scene JSON document. Returns
   // false (with reason) only when the document itself is unparsable;
@@ -144,8 +144,8 @@ class Kernel {
   std::vector<std::string> savedVariableNames() const;
   // Restore hooks used by the save system (all clamped/validated).
   void restorePlayer(double health, double stamina,
-                     std::map<std::string, double> items,
-                     std::map<std::string, double> currencies);
+                     const std::map<std::string, double>& items,
+                     const std::map<std::string, double>& currencies);
   void restoreQuest(const std::string& id, QuestState state);
   // Offline progress: evaluate the declared formula with offlineSec
   // bound (capped by declaration) and add the result to vars.score

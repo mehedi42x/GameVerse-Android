@@ -880,16 +880,20 @@ std::vector<std::string> Kernel::savedVariableNames() const {
   return out;
 }
 void Kernel::restorePlayer(double health, double stamina,
-                           std::map<std::string, double> items,
-                           std::map<std::string, double> currencies) {
+                           const std::map<std::string, double>& items,
+                           const std::map<std::string, double>& currencies) {
   health_ = std::clamp(sane(health), 0.0, healthMax_);
   stamina_ = std::clamp(sane(stamina), 0.0, staminaMax_);
+  // Snapshot first: callers may pass items()/currencies() themselves,
+  // which alias the members cleared below.
+  const auto itemsSnapshot = items;
+  const auto currenciesSnapshot = currencies;
   items_.clear();
-  for (const auto& [id, count] : items)
+  for (const auto& [id, count] : itemsSnapshot)
     if (validName(id))
       items_[id] = std::clamp(sane(count), 0.0, 1e9);
   currencies_.clear();
-  for (const auto& [id, amount] : currencies)
+  for (const auto& [id, amount] : currenciesSnapshot)
     if (validName(id))
       currencies_[id] = std::clamp(sane(amount), -1e12, 1e12);
 }

@@ -2,6 +2,19 @@
 // join/leave/chat policy, snapshot replication + interpolation, rate
 // limits, fail-closed transport. Always-on checks (not assert()).
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+// Always-on check: assert() is compiled out under NDEBUG (Release), which
+// would silently drop side effects inside assert(...) and skip the test.
+// GV_CHECK always evaluates its condition exactly once and aborts on failure.
+#define GV_CHECK(cond)                                                     \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      std::fprintf(stderr, "CHECK failed %s:%d: %s\n", __FILE__, __LINE__, \
+                   #cond);                                                 \
+      std::abort();                                                        \
+    }                                                                      \
+  } while (0)
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -37,7 +50,7 @@ static Member member(const char* id, int slot, const char* ch = "boy") {
 // Build a snapshot frame exactly as room.ts encodeSnapshot does.
 static std::vector<std::uint8_t> snapshot(
     std::uint32_t tick,
-    std::vector<std::tuple<int, std::uint32_t, float, float>> players) {
+    const std::vector<std::tuple<int, std::uint32_t, float, float>>& players) {
   std::vector<std::uint8_t> buf(kSnapHeader + players.size() * kSnapPlayer, 0);
   buf[0] = kMsgSnapshot; buf[1] = kProtocolVersion;
   buf[2] = static_cast<std::uint8_t>(players.size());

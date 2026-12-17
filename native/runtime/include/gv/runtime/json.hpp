@@ -42,7 +42,7 @@ struct Value {
   double num(double fallback = 0) const {
     return (isNumber() && std::isfinite(number)) ? number : fallback;
   }
-  std::string str(std::string fallback = {}) const {
+  std::string str(const std::string& fallback = {}) const {
     return isString() ? string : fallback;
   }
   bool booleanOr(bool fallback) const {
