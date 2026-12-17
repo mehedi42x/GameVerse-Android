@@ -1,5 +1,6 @@
 package com.gameverse.app.ui
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -626,10 +627,20 @@ class AppState(
      * natively and presents the textured Vulkan scene.
      */
     fun playGame(game: Game) {
-        val current = token ?: run { openAuth(); return }
-        if (downloadProgress != null) return
+        Log.i("GameVerse", "playGame tapped game=" + game.id + " signedIn=" + isSignedIn)
+        val current = token ?: run {
+            Log.w("GameVerse", "playGame: no token, opening auth")
+            message = "Login kore Play koro"
+            openAuth(); return
+        }
+        if (downloadProgress != null) {
+            Log.w("GameVerse", "playGame: download already in progress")
+            return
+        }
         downloadProgress = DownloadProgress(game.id, 0, 0)
+        message = "Resource loading…"
         scope.launch {
+          try {
             val localVersion = downloads.localVersion(game.id)
             val manifestResult = io { api.createDownloadSession(current, game.id) }
             val manifest = when (manifestResult) {
@@ -685,6 +696,11 @@ class AppState(
                 is DownloadResult.Failure -> message = result.message
                 DownloadResult.Cancelled -> message = "Download cancelled"
             }
+          } catch (e: Exception) {
+            Log.e("GameVerse", "playGame failed", e)
+            downloadProgress = null
+            message = "Play failed: " + (e.message ?: e.javaClass.simpleName)
+          }
         }
     }
 
