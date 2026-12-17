@@ -202,6 +202,12 @@ object NativeRuntime {
      */
     fun hudJson(): String = if (isLibraryLoaded) nativeHudJson() else "[]"
 
+    fun playerPosition(): Triple<Double, Double, Double> {
+        if (!isLibraryLoaded) return Triple(0.0, 0.0, 0.0)
+        val parts = nativePlayerPosition().split(",")
+        return Triple(parts.getOrNull(0)?.toDoubleOrNull() ?: 0.0, parts.getOrNull(1)?.toDoubleOrNull() ?: 0.0, parts.getOrNull(2)?.toDoubleOrNull() ?: 0.0)
+    }
+
     /** Game-declared context-action label, or "" when none declared. */
     fun contextLabel(): String = if (isLibraryLoaded) nativeContextLabel() else ""
 
@@ -346,6 +352,9 @@ object NativeRuntime {
 
     @JvmStatic
     private external fun nativeHudJson(): String
+
+    @JvmStatic
+    private external fun nativePlayerPosition(): String
 
     @JvmStatic
     private external fun nativeContextLabel(): String
