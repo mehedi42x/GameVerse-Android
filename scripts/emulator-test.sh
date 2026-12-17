@@ -229,7 +229,7 @@ if [ "$FAIL" = 0 ]; then
   # Give the game list time to arrive before searching for the card.
   wait_for_text "$GAME_TITLE" 03-home-search 60 || true
   if open_game_detail; then
-    if wait_for_text "About game" 04-detail 30; then
+    if wait_for_text "Screenshots" 04-detail 30; then
       shot 04-detail; dump_ui 04-detail
     else
       shot 04-detail
@@ -283,7 +283,7 @@ if [ "$FAIL" = 0 ]; then
         echo "Auth gate: logging in with secrets, then Play again"
         if do_login; then
           logged_in=1
-          wait_for_text "About game" 04-detail 30 || true
+          wait_for_text "Screenshots" 04-detail 30 || true
           shot 04-detail-after-login
           tap_play || fail "Play button not tappable after login"
         else
