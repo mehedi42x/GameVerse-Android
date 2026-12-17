@@ -58,5 +58,9 @@ check("finer breadcrumbs pinpoint exact pipeline call",
   cpp.includes("createSceneResources: skinned pipeline"));
 check("no nullptr viewport state remains",
   !/viewportCount = 1;\n\s+viewport_state\.scissorCount/.test(cpp));
+check("basePipelineIndex = -1 in both pipelines (zero-init 0 crashes Mali)",
+  (cpp.match(/basePipelineIndex = -1/g) || []).length === 2);
+check("basePipelineHandle null in both pipelines",
+  (cpp.match(/basePipelineHandle = VK_NULL_HANDLE/g) || []).length === 2);
 console.log(failures ? `${failures} FAILURES` : "ALL PASS");
 process.exit(failures ? 1 : 0);
