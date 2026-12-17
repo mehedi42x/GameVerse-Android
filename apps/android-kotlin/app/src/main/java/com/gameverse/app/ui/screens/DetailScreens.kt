@@ -188,7 +188,8 @@ fun AuthScreen(
 @Composable
 fun GameDetailsScreen(state: AppState, game: Game) {
     var privateRoom by remember(game.id) { mutableStateOf(false) }
-    var favorite by remember(game.id) { mutableStateOf(false) }
+    // Persisted local favorite (survives restart; see FavoritesStore).
+    val favorite = state.isFavorite(game.id)
     var showRating by remember(game.id) { mutableStateOf(false) }
     var pickedStars by remember(game.id) { mutableStateOf(0) }
     val localVersion = state.localVersion(game.id)
@@ -279,19 +280,12 @@ fun GameDetailsScreen(state: AppState, game: Game) {
                 RoundAction(
                     text = if (favorite) "★" else "☆",
                     active = favorite,
-                    onClick = {
-                        favorite = !favorite
-                        state.message = if (favorite) {
-                            "Added to favorites"
-                        } else {
-                            "Removed from favorites"
-                        }
-                    },
+                    onClick = { state.toggleFavorite(game) },
                 )
                 RoundAction(
                     text = "⤴",
                     active = false,
-                    onClick = { state.message = "Share link: gameverse://game/${game.id}" },
+                    onClick = { state.shareGame(game) },
                 )
             }
             if (showRating) {

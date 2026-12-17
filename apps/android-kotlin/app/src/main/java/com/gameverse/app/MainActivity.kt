@@ -1,6 +1,8 @@
 package com.gameverse.app
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +11,7 @@ import com.gameverse.app.core.AppConfig
 import com.gameverse.app.core.CrashCapture
 import com.gameverse.app.data.auth.KeyStoreTokenStore
 import com.gameverse.app.data.download.HttpGameDownloadManager
+import com.gameverse.app.data.favorites.SharedPrefsFavoritesStore
 import com.gameverse.app.data.remote.HttpGameVerseApi
 import com.gameverse.app.data.settings.SharedPrefsSettingsStore
 import com.gameverse.app.game.GameActivity
@@ -41,11 +44,42 @@ class MainActivity : ComponentActivity() {
             tokenStore = KeyStoreTokenStore(applicationContext),
             downloads = HttpGameDownloadManager(applicationContext),
             settingsStore = SharedPrefsSettingsStore(applicationContext),
+            favoritesStore = SharedPrefsFavoritesStore(applicationContext),
         )
-        state.onLaunchGame = { packagePath, entryScene, character, title ->
+        state.onLaunchGame = { packagePath, entryScene, character, title, gameId ->
             startActivity(
-                GameActivity.intent(this, packagePath, entryScene, character, title),
+                GameActivity.intent(
+                    this, packagePath, entryScene, character, title, gameId,
+                ),
             )
+        }
+        // Real Android share sheet; the deep link opens the game in-app.
+        state.onShareGame = { game ->
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, game.title)
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Play ${game.title} on GameVerse!\n" +
+                        "gameverse://game/${game.id}\n" +
+                        AppConfig.WEBSITE_BASE_URL,
+                )
+            }
+            try {
+                startActivity(Intent.createChooser(share, "Share ${game.title}"))
+            } catch (e: ActivityNotFoundException) {
+                state.message = "No app available to share with"
+            }
+        }
+        // Developer Studio lives on the website; open it in the browser.
+        state.onOpenStudio = {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.STUDIO_URL)),
+                )
+            } catch (e: ActivityNotFoundException) {
+                state.message = "No browser available to open Developer Studio"
+            }
         }
         state.start(deepLinkGameId(intent))
         setContent {
@@ -60,10 +94,6 @@ class MainActivity : ComponentActivity() {
                 .setTitle("Last launch crashed")
                 .setMessage(reason)
                 .setPositiveButton("OK", null)
-                .setNeutralButton("Copy") { _, _ ->
-                    val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("GameVerse crash", reason))
-                }
                 .show()
         }
     }

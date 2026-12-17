@@ -67,7 +67,7 @@ fun HomeScreen(state: AppState) {
         item {
             GvTopBar {
                 GvIconButton("compass", "Discover") { state.navigate(Destination.DISCOVER) }
-                GvIconButton("chat", "Notifications") { state.navigate(Destination.FRIENDS) }
+                GvIconButton("chat", "Notifications") { state.openNotifications() }
                 GvAvatar(
                     initial = state.user?.username ?: "P",
                     onClick = { state.navigate(Destination.PROFILE) },
@@ -79,7 +79,7 @@ fun HomeScreen(state: AppState) {
                     .padding(top = 4.dp, bottom = 18.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                GvBalancePill(state.gvBalance ?: 0) { state.navigate(Destination.PROFILE) }
+                GvBalancePill(state.gvBalance ?: 0) { state.openTransactions() }
             }
             val featured = state.games.firstOrNull()
             GameHero(featured) {
@@ -249,7 +249,7 @@ fun DiscoverScreen(state: AppState) {
             .padding(horizontal = 18.dp),
     ) {
         GvTopBar {
-            GvIconButton("chat", "Notifications") { state.navigate(Destination.FRIENDS) }
+            GvIconButton("chat", "Notifications") { state.openNotifications() }
             GvAvatar(
                 initial = state.user?.username ?: "P",
                 onClick = { state.navigate(Destination.PROFILE) },
@@ -316,7 +316,59 @@ fun GamesScreen(state: AppState) {
                 }
             }
         }
-        if (!state.isSignedIn) {
+        if (tab == "Favorites") {
+            // Local favorites (persisted on device; no backend endpoint).
+            val favoriteGames = state.games.filter { state.isFavorite(it.id) }
+            if (favoriteGames.isEmpty()) {
+                item {
+                    GvCard(modifier = Modifier.padding(top = 14.dp), padding = 0.dp) {
+                        EmptyState(
+                            text = "No favorites yet.",
+                            icon = "trophy",
+                            subText = "Tap the star on a game to add it here.",
+                        )
+                    }
+                }
+            } else {
+                items(favoriteGames, key = { "favorite-${it.id}" }) { game ->
+                    GvCard(modifier = Modifier.padding(top = 14.dp), padding = 14.dp) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            GameThumb(
+                                game,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(16.dp)),
+                                iconSize = 40.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    game.title,
+                                    color = GvColors.Text,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "★ Favorite" +
+                                        (game.currentVersion?.let { " · v$it" } ?: ""),
+                                    color = GvColors.Gold,
+                                    fontSize = 12.5.sp,
+                                )
+                            }
+                            GvSmallButton("Play", onClick = { state.playGame(game) })
+                            GvSmallButton(
+                                "Remove",
+                                onClick = { state.toggleFavorite(game) },
+                                outline = true,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (!state.isSignedIn) {
             item {
                 GvCard(modifier = Modifier.padding(top = 14.dp), padding = 0.dp) {
                     EmptyState(
@@ -330,7 +382,6 @@ fun GamesScreen(state: AppState) {
         } else {
             val entries = when (tab) {
                 "Updates" -> state.installedGames.filter { it.updateAvailable }
-                "Favorites" -> emptyList()
                 else -> state.installedGames
             }
             if (entries.isEmpty()) {

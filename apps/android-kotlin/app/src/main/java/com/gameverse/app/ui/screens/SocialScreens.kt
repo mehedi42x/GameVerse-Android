@@ -1,5 +1,6 @@
 package com.gameverse.app.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -367,15 +368,25 @@ fun ProfileScreen(state: AppState) {
                         GvRow(
                             icon = "bag",
                             title = "Inventory",
-                            onClick = {
-                                state.message = "Inventory is empty — items you earn " +
-                                    "in games will appear here."
+                            subtitle = "${state.installedGames.size} installed game(s)",
+                            onClick = { state.openInventory() },
+                        )
+                        HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
+                        GvRow(
+                            icon = "chat",
+                            title = "Notifications",
+                            subtitle = if (state.unreadNotifications > 0) {
+                                "${state.unreadNotifications} unread"
+                            } else {
+                                "All caught up"
                             },
+                            onClick = { state.openNotifications() },
                         )
                         HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { state.openTransactions() }
                                 .padding(vertical = 15.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -406,10 +417,8 @@ fun ProfileScreen(state: AppState) {
                         GvRow(
                             icon = "coin",
                             title = "Transaction History",
-                            onClick = {
-                                state.message = "Transaction history is on the " +
-                                    "GameVerse website."
-                            },
+                            subtitle = "GV Coin ledger",
+                            onClick = { state.openTransactions() },
                         )
                         HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
                         GvRow(
@@ -417,20 +426,19 @@ fun ProfileScreen(state: AppState) {
                             title = "Settings",
                             onClick = { state.openSettings() },
                         )
-                        if (user.developerEnabled) {
-                            HorizontalDivider(
-                                color = androidx.compose.ui.graphics.Color(0x734A3496),
-                            )
-                            GvRow(
-                                icon = "controller",
-                                title = "Developer Studio",
-                                subtitle = "Create. Build. Publish. (website)",
-                                onClick = {
-                                    state.message = "Developer Studio opens on the " +
-                                        "GameVerse website."
-                                },
-                            )
-                        }
+                        HorizontalDivider(
+                            color = androidx.compose.ui.graphics.Color(0x734A3496),
+                        )
+                        GvRow(
+                            icon = "controller",
+                            title = "Developer Studio",
+                            subtitle = if (user.developerEnabled) {
+                                "Create. Build. Publish. (website)"
+                            } else {
+                                "Become a developer (website)"
+                            },
+                            onClick = { state.openDeveloperStudio() },
+                        )
                     }
                 }
                 SectionTitle("Edit profile")

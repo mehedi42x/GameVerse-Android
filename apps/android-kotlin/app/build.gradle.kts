@@ -86,5 +86,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // Maintained libwebrtc Android build (org.webrtc API), audio-only mesh.
     implementation("io.github.webrtc-sdk:android:150.7871.10")
+    // Room WebSocket transport (data/room/OkHttpRoomTransport.kt):
+    // lobby chat + binary movement/snapshots. Also brings okio.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

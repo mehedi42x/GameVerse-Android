@@ -667,8 +667,10 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativePlayerPosition(JNIEnv* e
   Host& h = host();
   std::lock_guard<std::mutex> lock(h.mutex);
   gv::Vec3 p = h.session.started() ? h.session.playerPos() : gv::Vec3{};
-  char buf[128];
-  std::snprintf(buf, sizeof(buf), "%.3f,%.3f,%.3f", p.x, p.y, p.z);
+  // "x,y,z,facingYaw" -- yaw feeds room movement replication (rot).
+  const float yaw = h.session.started() ? h.session.facingYaw() : 0.f;
+  char buf[160];
+  std::snprintf(buf, sizeof(buf), "%.3f,%.3f,%.3f,%.4f", p.x, p.y, p.z, yaw);
   return newString(env, buf);
 }
 

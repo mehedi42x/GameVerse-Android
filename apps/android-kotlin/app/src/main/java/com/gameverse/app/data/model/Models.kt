@@ -215,3 +215,91 @@ data class AuthSession(
     /** True only if a future backend asks for an MFA code instead of a token. */
     val mfaRequired: Boolean = false,
 )
+
+/** Entry from GET /api/notifications (`publicNotification`, camelCase). */
+data class GvNotification(
+    val id: String,
+    val type: String,
+    val title: String,
+    val body: String,
+    val actorId: String?,
+    val isRead: Boolean,
+    val readAt: String?,
+    val createdAt: String?,
+    /** Game id from the notification `data` payload, when present. */
+    val gameId: String?,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): GvNotification = GvNotification(
+            id = o.optString("id"),
+            type = o.optString("type"),
+            title = o.optString("title"),
+            body = o.optString("body"),
+            actorId = o.optStringOrNull("actorId"),
+            isRead = o.optBoolean("isRead"),
+            readAt = o.optStringOrNull("readAt"),
+            createdAt = o.optStringOrNull("createdAt"),
+            gameId = o.optJSONObject("data")?.let {
+                it.optStringOrNull("gameId") ?: it.optStringOrNull("game_id")
+            },
+        )
+    }
+}
+
+/** One page from GET /api/notifications?limit&offset. */
+data class NotificationsPage(
+    val notifications: List<GvNotification>,
+    val total: Int,
+    val unreadCount: Int,
+    /** True pre-migration: backend degrades to empty with unavailable:true. */
+    val unavailable: Boolean,
+)
+
+/**
+ * Row from GET /api/economy/gv-transactions — raw `gv_coin_ledger`
+ * columns (snake_case, signed [amount] delta). Newest ordering is not
+ * guaranteed by the backend, so the client sorts by [createdAt].
+ */
+data class GvTransaction(
+    val id: String,
+    val kind: String,
+    val amount: Long,
+    val balanceAfter: Long,
+    val referenceType: String?,
+    val referenceId: String?,
+    val createdAt: String?,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): GvTransaction = GvTransaction(
+            id = o.optString("id"),
+            kind = o.optString("kind"),
+            amount = o.optLong("amount"),
+            balanceAfter = o.optLong("balance_after"),
+            referenceType = o.optStringOrNull("reference_type"),
+            referenceId = o.optStringOrNull("reference_id"),
+            createdAt = o.optStringOrNull("created_at"),
+        )
+    }
+}
+
+/**
+ * Honest per-game inventory summary: what actually exists today is the
+ * installed package on this device plus the cloud save
+ * (GET /api/player/games/:id/save). There is no platform-wide item
+ * inventory API, so [saveItemLines] only lists item-like entries the
+ * game's own save declares (inventory/items/bag/decorations keys);
+ * nothing is invented when a save declares none.
+ */
+data class InventoryEntry(
+    val gameId: String,
+    val title: String,
+    val installedVersion: String,
+    val updateAvailable: Boolean,
+    val packageSize: Long?,
+    val downloadedOnDevice: Boolean,
+    val localVersion: String?,
+    val saveVersion: Int?,
+    val saveUpdatedAt: String?,
+    val saveItemLines: List<String>,
+    val saveError: String?,
+)

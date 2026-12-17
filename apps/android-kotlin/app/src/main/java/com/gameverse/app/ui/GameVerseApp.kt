@@ -55,6 +55,9 @@ import com.gameverse.app.ui.screens.FriendsScreen
 import com.gameverse.app.ui.screens.GameDetailsScreen
 import com.gameverse.app.ui.screens.GamesScreen
 import com.gameverse.app.ui.screens.HomeScreen
+import com.gameverse.app.ui.screens.InventoryScreen
+import com.gameverse.app.ui.screens.NotificationsScreen
+import com.gameverse.app.ui.screens.TransactionsScreen
 import com.gameverse.app.ui.screens.ProfileScreen
 import com.gameverse.app.ui.screens.SettingsScreen
 import com.gameverse.app.ui.theme.GvColors
@@ -206,6 +209,9 @@ private fun MainShell(state: AppState) {
         ) {
             val selectedGame = state.selectedGame
             when {
+                state.showNotifications -> NotificationsScreen(state)
+                state.showTransactions -> TransactionsScreen(state)
+                state.showInventory -> InventoryScreen(state)
                 state.showSettings -> SettingsScreen(state)
                 selectedGame != null -> GameDetailsScreen(state, selectedGame)
                 else -> when (state.destination) {
@@ -234,7 +240,9 @@ private fun BottomNav(state: AppState) {
     ) {
         Destination.entries.forEach { destination ->
             val selected = state.destination == destination &&
-                state.selectedGame == null && !state.showSettings
+                state.selectedGame == null && !state.showSettings &&
+                !state.showNotifications && !state.showTransactions &&
+                !state.showInventory
             Column(
                 modifier = Modifier
                     .weight(1f)

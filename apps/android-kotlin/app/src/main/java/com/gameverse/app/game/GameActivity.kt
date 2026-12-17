@@ -21,10 +21,14 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.text.InputFilter
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -33,12 +37,28 @@ import com.gameverse.app.data.settings.AppSettings
 import com.gameverse.app.data.settings.GraphicsQuality
 import com.gameverse.app.data.settings.SharedPrefsSettingsStore
 import com.gameverse.app.data.auth.KeyStoreTokenStore
+import com.gameverse.app.data.model.ApiResult
 import com.gameverse.app.data.remote.HttpGameVerseApi
+import com.gameverse.app.data.remote.LobbyState
+import com.gameverse.app.data.room.OkHttpRoomTransport
+import com.gameverse.app.data.room.RoomEvent
+import com.gameverse.app.data.room.RoomMemberInfo
+import com.gameverse.app.data.room.RoomProtocol
+import com.gameverse.app.data.room.SnapshotPlayer
 import com.gameverse.app.data.voice.VoiceSignaling
 import com.gameverse.app.data.voice.WebRtcVoiceTransport
 import com.gameverse.app.nativebridge.NativeRuntime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import kotlin.math.hypot
+import kotlin.random.Random
 
 /**
  * Landscape gameplay host activity.
@@ -55,9 +75,13 @@ import kotlin.math.hypot
  * Scope: the package scene + declared runtime kernel tick
  * natively and the Vulkan renderer presents the textured scene
  * with the GPU/CPU-skinned Boy/Girl character (device verification
- * pending). Room chat transport and WebRTC voice media are not
- * bundled yet. The status line and popups say so; nothing here
- * fakes gameplay, chat, or voice.
+ * pending). Multiplayer: on entry the host joins the game's lobby
+ * over HTTP (developer-chosen size), opens the room WebSocket
+ * (OkHttp), wires the chat popup to it, sends binary movement at
+ * 20 Hz from the native player pose, and decodes snapshots/pong.
+ * Remote players are tracked from snapshots; rendering them in the
+ * native scene still needs a native remote-player bridge, so the
+ * status line reports the tracked count instead of faking avatars.
  *
  * Lifecycle: surfaceCreated/Destroyed attach/detach Vulkan;
  * onResume starts the frame loop + AAudio, onPause stops both;
@@ -94,6 +118,36 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var voiceTransport: WebRtcVoiceTransport? = null
     private var voiceJoined = false
     private var micMuted = true
+
+    // ---- room session (lobby join + WebSocket chat/movement) ----
+    private lateinit var chatStatus: TextView
+    private lateinit var chatMessages: LinearLayout
+    private lateinit var chatScroll: ScrollView
+    private lateinit var chatInput: EditText
+    private val roomApi = HttpGameVerseApi()
+    private val roomTransport = OkHttpRoomTransport()
+    private val roomScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var roomToken: String = ""
+    private var roomJoined = false
+    private var roomConnecting = false
+    private var roomLeaving = false
+    private var roomStatus = "room: not joined"
+    private var ownSlot = -1
+    private var roomCapacity = 0
+    private val roomMembers = LinkedHashMap<String, RoomMemberInfo>()
+    private val remoteSnapshots = HashMap<Int, SnapshotPlayer>()
+    private var lastSnapshotTick = -1L
+    private var lastAckSeq = 0L
+    private var pingMs: Double? = null
+    private var corrections = 0
+    private var moveSeq = 0L
+    private var pingSeq = 0L
+    private var lastMoveMs = 0L
+    private var lastPingMs = 0L
+    private var lastHeartbeatMs = 0L
+    private var heartbeatInFlight = false
+    private var reconnectAttempt = 0
+    private var reconnectJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -213,7 +267,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             // Popups last (above HUD): chat top-left, settings top-right.
             addView(
                 chatPanel,
-                FrameLayout.LayoutParams(dp(300), FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams(dp(330), FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.TOP or Gravity.START)
                     .apply { setMargins(dp(12), dp(68), dp(12), dp(12)) },
             )
@@ -246,6 +300,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 }
             }
         })
+        startRoomSession()
     }
 
     override fun onResume() {
@@ -256,6 +311,15 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         running = true
         lastFrameNanos = 0L
         Choreographer.getInstance().postFrameCallback(this)
+        // Presence expires after 15 s without heartbeat and the socket
+        // may have dropped while paused: rejoin instead of sitting in
+        // a dead room. No-op while connected/connecting.
+        if (gameId.isNotBlank() && roomToken.isNotBlank() &&
+            !roomTransport.connected && !roomConnecting &&
+            reconnectJob?.isActive != true
+        ) {
+            joinLobbyAndConnect()
+        }
     }
 
     override fun onPause() {
@@ -272,11 +336,24 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     override fun onDestroy() {
         if (isFinishing) {
+            roomLeaving = true
+            reconnectJob?.cancel()
+            roomTransport.disconnect(sendLeave = true)
+            if (roomJoined && gameId.isNotBlank() && roomToken.isNotBlank()) {
+                // Free the lobby seat now instead of waiting for the
+                // 15 s presence expiry. Fire-and-forget on a raw
+                // thread: roomScope is about to be cancelled.
+                val token = roomToken
+                val id = gameId
+                Thread { roomApi.lobbyLeave(token, id) }.start()
+            }
+            roomJoined = false
             voiceTransport?.leave()
             voiceJoined = false
             NativeRuntime.voiceLeave()
             NativeRuntime.onDestroy()
         }
+        roomScope.cancel()
         super.onDestroy()
     }
 
@@ -336,6 +413,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
 
         val nowMs = System.currentTimeMillis()
+        tickRoom(nowMs)
         if (nowMs - lastStatusMs > 400) {
             lastStatusMs = nowMs
             statusView.text = buildString {
@@ -346,6 +424,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 append(NativeRuntime.rendererStatus())
                 append(" • ")
                 append(NativeRuntime.voiceStatus())
+                append('\n')
+                append(roomStatusLine())
             }
             refreshDeclaredHud()
             val label = NativeRuntime.contextLabel()
@@ -423,12 +503,103 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private fun buildChatPanel(): LinearLayout = panel().apply {
         visibility = View.GONE
         addView(panelTitle("Room chat"))
-        addView(panelText(
-            "Room chat connects with the multiplayer session. " +
-                "It is not wired in the native host yet, so messages " +
-                "cannot be sent from here.",
-        ))
+        chatStatus = panelText("Connecting to room…")
+        addView(chatStatus)
+        chatMessages = LinearLayout(this@GameActivity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        chatScroll = ScrollView(this@GameActivity).apply {
+            addView(chatMessages)
+        }
+        addView(
+            chatScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(170),
+            ),
+        )
+        chatInput = EditText(this@GameActivity).apply {
+            hint = "Message…"
+            setTextColor(Color.rgb(0xF2, 0xF4, 0xFF))
+            setHintTextColor(Color.rgb(0x8A, 0x94, 0xB8))
+            textSize = 14f
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            // Server cap is 300 chars; enforce the same bound here.
+            filters = arrayOf(InputFilter.LengthFilter(OkHttpRoomTransport.MAX_CHAT_CHARS))
+            background = pillBackground()
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnEditorActionListener { _, actionId, event ->
+                val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                    event.action == KeyEvent.ACTION_DOWN
+                if (actionId == EditorInfo.IME_ACTION_SEND || enter) {
+                    sendChatFromInput()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        val inputRow = LinearLayout(this@GameActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(
+                chatInput,
+                LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                ).apply { setMargins(0, dp(6), dp(6), 0) },
+            )
+            addView(
+                overlayButton("Send") { sendChatFromInput() },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(6), 0, 0) },
+            )
+        }
+        addView(inputRow)
         addView(overlayButton("Close") { visibility = View.GONE })
+    }
+
+    private fun sendChatFromInput() {
+        val text = chatInput.text.toString().trim()
+        if (text.isEmpty()) return
+        if (!roomTransport.connected) {
+            // Keep the draft; never pretend it was sent.
+            setChatStatus("Not connected — message not sent. $roomStatus")
+            return
+        }
+        if (roomTransport.sendChat(text)) {
+            // The server broadcasts to the whole lobby including us;
+            // the message appears when that echo arrives.
+            chatInput.setText("")
+        } else {
+            setChatStatus("Could not send — try again. $roomStatus")
+        }
+    }
+
+    private fun setChatStatus(text: String) {
+        if (::chatStatus.isInitialized) chatStatus.text = text
+    }
+
+    private fun appendChatLine(text: String, system: Boolean = false) {
+        if (!::chatMessages.isInitialized) return
+        val line = TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(
+                if (system) {
+                    Color.rgb(0x8A, 0x94, 0xB8)
+                } else {
+                    Color.rgb(0xF2, 0xF4, 0xFF)
+                },
+            )
+            if (system) setTypeface(typeface, Typeface.ITALIC)
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        chatMessages.addView(line)
+        while (chatMessages.childCount > MAX_CHAT_LINES) {
+            chatMessages.removeViewAt(0)
+        }
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun buildSettingsPanel(): LinearLayout = panel().apply {
@@ -529,6 +700,280 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         setTextColor(Color.rgb(0xB9, 0xC2, 0xE0))
         textSize = 13f
         setPadding(0, 0, 0, dp(10))
+    }
+
+    // ---- room session: lobby join, WebSocket, chat, movement ----
+
+    private fun startRoomSession() {
+        if (gameId.isBlank()) {
+            roomStatus = "room: offline (no game)"
+            setChatStatus(
+                "No game loaded (host test), so there is no room. " +
+                    "Play a published game to use room chat.",
+            )
+            return
+        }
+        roomToken = KeyStoreTokenStore(this).load() ?: ""
+        if (roomToken.isBlank()) {
+            roomStatus = "room: sign in required"
+            setChatStatus("Sign in to join the room and use chat.")
+            return
+        }
+        joinLobbyAndConnect()
+    }
+
+    /**
+     * HTTP lobby join first (server assigns the lobby/slot and only
+     * then accepts the socket upgrade), then open the WebSocket.
+     * A lobbyId from the intent targets a private/party room;
+     * otherwise plain matchmaking fills the fullest lobby with space.
+     */
+    private fun joinLobbyAndConnect() {
+        if (roomLeaving || roomConnecting || gameId.isBlank() ||
+            roomToken.isBlank()
+        ) {
+            return
+        }
+        roomConnecting = true
+        roomStatus = "room: joining lobby…"
+        setChatStatus("Joining lobby…")
+        val pose = NativeRuntime.playerPose()
+        val targetedLobbyId = lobbyId
+        roomScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                roomApi.lobbyJoin(
+                    roomToken, gameId, character,
+                    pose[0], pose[1], pose[2], pose[3],
+                    lobbyId = targetedLobbyId,
+                )
+            }
+            roomConnecting = false
+            if (roomLeaving) return@launch
+            when (result) {
+                is ApiResult.Ok -> {
+                    applyLobbyState(result.value)
+                    connectRoomSocket(result.value.wsUrl)
+                }
+                is ApiResult.Err -> {
+                    roomJoined = false
+                    roomStatus = "room: ${result.message}"
+                    setChatStatus("Could not join lobby: ${result.message}")
+                    // 401/404 will not fix themselves by retrying.
+                    if (result.httpStatus != 401 && result.httpStatus != 404) {
+                        scheduleRoomReconnect()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyLobbyState(state: LobbyState) {
+        roomJoined = true
+        lobbyId = state.lobbyId
+        ownSlot = state.slot
+        roomCapacity = state.capacity
+        roomMembers.clear()
+        for (member in state.members) {
+            roomMembers[member.userId] = RoomMemberInfo(
+                member.userId, member.username, member.slot,
+                member.character, member.x, member.y, member.z, member.rot,
+            )
+        }
+        lastHeartbeatMs = System.currentTimeMillis()
+    }
+
+    private fun connectRoomSocket(wsUrl: String?) {
+        roomStatus = "room: connecting…"
+        setChatStatus("Connecting to room…")
+        val started = roomTransport.connect(
+            gameId, lobbyId, roomToken, wsUrl,
+        ) { event ->
+            // Transport thread -> UI thread for all view/state work.
+            runOnUiThread { onRoomEvent(event) }
+        }
+        if (!started) {
+            roomStatus = "room: could not start connection"
+            setChatStatus("Could not start the room connection.")
+            scheduleRoomReconnect()
+        }
+    }
+
+    private fun onRoomEvent(event: RoomEvent) {
+        if (roomLeaving) return
+        when (event) {
+            RoomEvent.Opened -> {
+                reconnectAttempt = 0
+                roomStatus = "room: connected"
+                setChatStatus(roomStatusLine())
+            }
+            is RoomEvent.Welcome -> {
+                ownSlot = event.slot
+                roomCapacity = event.capacity
+                roomMembers.clear()
+                for (member in event.members) {
+                    roomMembers[member.userId] = member
+                }
+                remoteSnapshots.clear()
+                lastSnapshotTick = -1L
+                roomStatus = "room: connected"
+                setChatStatus(roomStatusLine())
+                appendChatLine(
+                    "Connected — ${event.members.size} in room " +
+                        "(slot ${event.slot + 1}/${event.capacity})",
+                    system = true,
+                )
+            }
+            is RoomEvent.MemberJoined -> {
+                roomMembers[event.member.userId] = event.member
+                appendChatLine("${event.member.username} joined", system = true)
+                setChatStatus(roomStatusLine())
+            }
+            is RoomEvent.MemberLeft -> {
+                val name = roomMembers.remove(event.userId)?.username
+                remoteSnapshots.remove(event.slot)
+                if (name != null) appendChatLine("$name left", system = true)
+                setChatStatus(roomStatusLine())
+            }
+            is RoomEvent.Chat ->
+                appendChatLine("${event.username}: ${event.text}")
+            is RoomEvent.Correction -> {
+                // Authoritative position differs from ours. There is
+                // no native set-position bridge yet, so count it and
+                // keep sending the real pose; never fake a teleport.
+                corrections++
+            }
+            is RoomEvent.Snapshot -> {
+                if (event.tick > lastSnapshotTick) {
+                    lastSnapshotTick = event.tick
+                    for (player in event.players) {
+                        if (player.slot == ownSlot) {
+                            lastAckSeq = player.ackSeq
+                        } else {
+                            remoteSnapshots[player.slot] = player
+                        }
+                    }
+                }
+            }
+            is RoomEvent.Pong -> pingMs = event.rttMs
+            is RoomEvent.AntiCheat -> {
+                appendChatLine(
+                    "Server anti-cheat: ${event.action} " +
+                        "(score ${event.score.toInt()})",
+                    system = true,
+                )
+            }
+            is RoomEvent.Closed -> {
+                roomStatus = "room: disconnected"
+                setChatStatus("Disconnected from room. Reconnecting…")
+                scheduleRoomReconnect()
+            }
+            is RoomEvent.Failure -> {
+                roomStatus = "room: ${event.message}"
+                setChatStatus("${event.message}. Reconnecting…")
+                if (event.httpStatus != 401) scheduleRoomReconnect()
+            }
+        }
+    }
+
+    /** Exponential backoff + jitter, same shape as the Capacitor client. */
+    private fun scheduleRoomReconnect() {
+        if (roomLeaving || gameId.isBlank() || roomToken.isBlank()) return
+        if (reconnectJob?.isActive == true || roomConnecting) return
+        val delayMs = minOf(15_000L, 500L shl minOf(reconnectAttempt, 5)) +
+            Random.nextLong(0, 500)
+        reconnectAttempt++
+        reconnectJob = roomScope.launch {
+            delay(delayMs)
+            // Re-join the lobby first: presence may have expired or
+            // the seat may have been rebalanced while we were gone.
+            joinLobbyAndConnect()
+        }
+    }
+
+    /**
+     * Per-frame room timers: 20 Hz binary movement, 2 s protocol
+     * ping, 5 s lobby heartbeat (presence expires at 15 s; heartbeat
+     * may rebalance us into a fuller lobby, which means a new socket).
+     */
+    private fun tickRoom(nowMs: Long) {
+        if (!roomJoined || roomLeaving) return
+        if (roomTransport.connected && nowMs - lastMoveMs >= MOVE_INTERVAL_MS) {
+            lastMoveMs = nowMs
+            val pose = NativeRuntime.playerPose()
+            roomTransport.sendBinary(
+                RoomProtocol.encodeMove(
+                    seq = ++moveSeq,
+                    state = movementState(),
+                    x = pose[0].toFloat(),
+                    y = pose[1].toFloat(),
+                    z = pose[2].toFloat(),
+                    rot = pose[3].toFloat(),
+                ),
+            )
+        }
+        if (roomTransport.connected && nowMs - lastPingMs >= PING_INTERVAL_MS) {
+            lastPingMs = nowMs
+            roomTransport.sendBinary(
+                RoomProtocol.encodePing(++pingSeq, nowMs.toDouble()),
+            )
+        }
+        if (!heartbeatInFlight && nowMs - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
+            lastHeartbeatMs = nowMs
+            heartbeatInFlight = true
+            val pose = NativeRuntime.playerPose()
+            val previousLobbyId = lobbyId
+            roomScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    roomApi.lobbyHeartbeat(
+                        roomToken, gameId, character,
+                        pose[0], pose[1], pose[2], pose[3],
+                    )
+                }
+                heartbeatInFlight = false
+                if (roomLeaving) return@launch
+                when (result) {
+                    is ApiResult.Ok -> {
+                        applyLobbyState(result.value)
+                        if (result.value.lobbyId != previousLobbyId) {
+                            appendChatLine(
+                                "Moved to a fuller room", system = true,
+                            )
+                            connectRoomSocket(result.value.wsUrl)
+                        }
+                    }
+                    is ApiResult.Err -> {
+                        // 409 = seat expired/rebalanced away: rejoin.
+                        if (result.httpStatus == 409) {
+                            roomJoined = false
+                            roomTransport.disconnect(sendLeave = false)
+                            joinLobbyAndConnect()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Movement state byte from engine controls (Capacitor parity). */
+    private fun movementState(): Int = when {
+        buttons and NativeRuntime.BTN_SIT != 0 -> RoomProtocol.STATE_SIT
+        buttons and NativeRuntime.BTN_LIE != 0 -> RoomProtocol.STATE_LIE
+        buttons and NativeRuntime.BTN_JUMP != 0 -> RoomProtocol.STATE_AIRBORNE
+        buttons and NativeRuntime.BTN_RUN != 0 ||
+            hypot(joyX, joyY) > 0.92f -> RoomProtocol.STATE_SPRINT
+        hypot(joyX, joyY) > 0.05f -> RoomProtocol.STATE_MOVE
+        else -> RoomProtocol.STATE_IDLE
+    }
+
+    private fun roomStatusLine(): String {
+        if (!roomTransport.connected) return roomStatus
+        val slot = if (ownSlot >= 0 && roomCapacity > 0) {
+            " slot ${ownSlot + 1}/$roomCapacity"
+        } else {
+            ""
+        }
+        val ping = pingMs?.let { " • ${it.toInt()}ms" } ?: ""
+        return "room: connected$slot • ${roomMembers.size} in room$ping"
     }
 
     // ---- voice ----
@@ -925,6 +1370,10 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         private const val EXTRA_GAME_ID = "gameId"
         private const val EXTRA_LOBBY_ID = "lobbyId"
         private const val REQ_MIC = 7101
+        private const val MAX_CHAT_LINES = 100
+        private const val MOVE_INTERVAL_MS = 50L // 20 Hz, server moveHz
+        private const val PING_INTERVAL_MS = 2_000L
+        private const val HEARTBEAT_INTERVAL_MS = 5_000L // expiry is 15 s
 
         fun intent(
             context: Context,

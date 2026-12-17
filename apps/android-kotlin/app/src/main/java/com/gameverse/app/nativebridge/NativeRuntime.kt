@@ -203,9 +203,15 @@ object NativeRuntime {
     fun hudJson(): String = if (isLibraryLoaded) nativeHudJson() else "[]"
 
     fun playerPosition(): Triple<Double, Double, Double> {
-        if (!isLibraryLoaded) return Triple(0.0, 0.0, 0.0)
+        val pose = playerPose()
+        return Triple(pose[0], pose[1], pose[2])
+    }
+
+    /** Player pose for room replication: [x, y, z, facingYaw]. */
+    fun playerPose(): DoubleArray {
+        if (!isLibraryLoaded) return DoubleArray(4)
         val parts = nativePlayerPosition().split(",")
-        return Triple(parts.getOrNull(0)?.toDoubleOrNull() ?: 0.0, parts.getOrNull(1)?.toDoubleOrNull() ?: 0.0, parts.getOrNull(2)?.toDoubleOrNull() ?: 0.0)
+        return DoubleArray(4) { i -> parts.getOrNull(i)?.toDoubleOrNull() ?: 0.0 }
     }
 
     /** Game-declared context-action label, or "" when none declared. */

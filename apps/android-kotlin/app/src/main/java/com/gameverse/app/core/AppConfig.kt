@@ -11,6 +11,12 @@ object AppConfig {
     const val APP_VERSION = "0.2.0-phase7-vulkan-host"
     const val DEEP_LINK_SCHEME = "gameverse"
 
+    /** Public website (account/discovery/Studio live there, not in-app). */
+    const val WEBSITE_BASE_URL = "https://gameverse-website.pages.dev"
+
+    /** Developer Studio on the website; opened via browser intent. */
+    const val STUDIO_URL = "$WEBSITE_BASE_URL/studio"
+
     /**
      * Package authenticity trust anchor. Production Ed25519 public keys
      * (raw 32-byte keys, 64 hex chars) are pinned here at release time.

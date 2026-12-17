@@ -6,6 +6,9 @@ import com.gameverse.app.data.model.AuthSession
 import com.gameverse.app.data.model.FriendEntry
 import com.gameverse.app.data.model.FriendsState
 import com.gameverse.app.data.model.Game
+import com.gameverse.app.data.model.GvNotification
+import com.gameverse.app.data.model.GvTransaction
+import com.gameverse.app.data.model.NotificationsPage
 import com.gameverse.app.data.model.InstalledGame
 import com.gameverse.app.data.model.PackageManifest
 import com.gameverse.app.data.model.optStringOrNull
@@ -75,6 +78,22 @@ interface GameVerseApi {
     // until explicitly approved with a verified provider)
     fun gvWalletBalance(token: String): ApiResult<Long>
 
+    /** GET /api/economy/gv-transactions — own GV ledger rows. */
+    fun gvTransactions(token: String): ApiResult<List<GvTransaction>>
+
+    // Notifications inbox (in-app only; no push provider exists)
+    fun notifications(token: String, limit: Int, offset: Int): ApiResult<NotificationsPage>
+    fun unreadNotificationCount(token: String): ApiResult<Int>
+    fun markNotificationRead(token: String, notificationId: String): ApiResult<Int>
+    fun markAllNotificationsRead(token: String): ApiResult<Int>
+
+    /**
+     * GET /api/player/games/:id/save — raw cloud-save object plus its
+     * version/updatedAt. Save shape is game-declared; callers must not
+     * assume item fields exist.
+     */
+    fun cloudSave(token: String, gameId: String): ApiResult<CloudSave>
+
     // Proximity voice signaling (lobby-only; media is peer-to-peer).
     // Routes read from backend/api-worker/src/index.ts /api/voice/*.
     // Presence heartbeat + nearby list; signal relay (offer/answer/ice).
@@ -112,7 +131,104 @@ interface GameVerseApi {
     ): ApiResult<List<VoiceSignal>>
 
     fun voiceLeave(token: String, gameId: String, roomId: String): ApiResult<Unit>
+
+    // Multiplayer lobby (developer-chosen size 1-50, server-clamped).
+    // Join must succeed before the room WebSocket will accept the
+    // upgrade; the response carries the lobbyId + relative wsUrl.
+    // Presence expires after 15 s without heartbeat, and heartbeat may
+    // rebalance the player into a fuller lobby (new lobbyId/wsUrl in
+    // the response) — callers must reconnect the socket when it changes.
+    fun lobbyJoin(
+        token: String,
+        gameId: String,
+        character: String,
+        x: Double,
+        y: Double,
+        z: Double,
+        rot: Double,
+        lobbyId: String = "",
+    ): ApiResult<LobbyState>
+
+    fun lobbyHeartbeat(
+        token: String,
+        gameId: String,
+        character: String,
+        x: Double,
+        y: Double,
+        z: Double,
+        rot: Double,
+    ): ApiResult<LobbyState>
+
+    fun lobbyLeave(token: String, gameId: String): ApiResult<Unit>
 }
+
+/** One lobby member from lobby join/heartbeat (`lobbyState()` server-side). */
+data class LobbyMember(
+    val userId: String,
+    val username: String,
+    val slot: Int,
+    val character: String,
+    val x: Double,
+    val y: Double,
+    val z: Double,
+    val rot: Double,
+)
+
+/** Lobby join/heartbeat response: seat, capacity, members, ws path. */
+data class LobbyState(
+    val lobbyId: String,
+    val slot: Int,
+    val capacity: Int,
+    val mode: String, // public | party | private
+    val isPrivate: Boolean,
+    val isParty: Boolean,
+    val inviteCode: String?,
+    /** Relative room socket path, e.g. /api/games/<id>/room/ws?lobbyId=<id>. */
+    val wsUrl: String?,
+    val members: List<LobbyMember>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): LobbyState = LobbyState(
+            lobbyId = json.optString("lobbyId"),
+            slot = json.optInt("slot", -1),
+            capacity = json.optInt("capacity", 0),
+            mode = json.optString("mode", "public"),
+            isPrivate = json.optBoolean("isPrivate"),
+            isParty = json.optBoolean("isParty"),
+            inviteCode = json.optStringOrNull("inviteCode"),
+            wsUrl = json.optStringOrNull("wsUrl"),
+            members = json.optJSONArray("members").let { array ->
+                if (array == null) {
+                    emptyList()
+                } else {
+                    List(array.length()) { i ->
+                        val m = array.getJSONObject(i)
+                        LobbyMember(
+                            userId = m.optString("userId"),
+                            username = m.optString("username", "Player"),
+                            slot = m.optInt("slot", -1),
+                            character = if (m.optString("character") == "girl") {
+                                "girl"
+                            } else {
+                                "boy"
+                            },
+                            x = m.optDouble("x", 0.0),
+                            y = m.optDouble("y", 0.0),
+                            z = m.optDouble("z", 0.0),
+                            rot = m.optDouble("rot", 0.0),
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+data class CloudSave(
+    val save: JSONObject?,
+    val version: Int,
+    val updatedAt: String?,
+)
 
 /** One nearby lobby peer from GET /api/voice/presence. */
 data class VoiceNearbyPeer(
@@ -283,6 +399,56 @@ class HttpGameVerseApi(
             json.optJSONObject("wallet")?.optLong("balance") ?: 0L
         }
 
+    override fun gvTransactions(token: String): ApiResult<List<GvTransaction>> =
+        request("GET", "/api/economy/gv-transactions", token).map { json ->
+            json.optJSONArray("transactions").toList { GvTransaction.fromJson(it) }
+                .sortedByDescending { it.createdAt ?: "" }
+        }
+
+    override fun notifications(
+        token: String,
+        limit: Int,
+        offset: Int,
+    ): ApiResult<NotificationsPage> =
+        request(
+            "GET",
+            "/api/notifications?limit=${limit.coerceIn(1, 100)}" +
+                "&offset=${offset.coerceAtLeast(0)}",
+            token,
+        ).map { json ->
+            NotificationsPage(
+                notifications = json.optJSONArray("notifications")
+                    .toList { GvNotification.fromJson(it) },
+                total = json.optInt("total"),
+                unreadCount = json.optInt("unreadCount"),
+                unavailable = json.optBoolean("unavailable"),
+            )
+        }
+
+    override fun unreadNotificationCount(token: String): ApiResult<Int> =
+        request("GET", "/api/notifications/unread-count", token)
+            .map { it.optInt("unreadCount") }
+
+    override fun markNotificationRead(
+        token: String,
+        notificationId: String,
+    ): ApiResult<Int> =
+        request("POST", "/api/notifications/${enc(notificationId)}/read", token)
+            .map { it.optInt("unreadCount") }
+
+    override fun markAllNotificationsRead(token: String): ApiResult<Int> =
+        request("POST", "/api/notifications/read-all", token)
+            .map { it.optInt("unreadCount") }
+
+    override fun cloudSave(token: String, gameId: String): ApiResult<CloudSave> =
+        request("GET", "/api/player/games/${enc(gameId)}/save", token).map { json ->
+            CloudSave(
+                save = if (json.isNull("save")) null else json.optJSONObject("save"),
+                version = json.optInt("version"),
+                updatedAt = json.optStringOrNull("updatedAt"),
+            )
+        }
+
     override fun voicePresence(
         token: String,
         gameId: String,
@@ -372,6 +538,55 @@ class HttpGameVerseApi(
             "/api/voice/presence?gameId=${enc(gameId)}&roomId=${enc(roomId)}",
             token,
         ).map { }
+
+    override fun lobbyJoin(
+        token: String,
+        gameId: String,
+        character: String,
+        x: Double,
+        y: Double,
+        z: Double,
+        rot: Double,
+        lobbyId: String,
+    ): ApiResult<LobbyState> {
+        val body = lobbyBody(character, x, y, z, rot)
+        // Targeted rejoin (private/party room we were placed in);
+        // blank = plain matchmaking fill, server picks the lobby.
+        if (lobbyId.isNotBlank()) body.put("lobbyId", lobbyId)
+        return request(
+            "POST", "/api/games/${enc(gameId)}/lobby/join", token, body,
+        ).map { LobbyState.fromJson(it) }
+    }
+
+    override fun lobbyHeartbeat(
+        token: String,
+        gameId: String,
+        character: String,
+        x: Double,
+        y: Double,
+        z: Double,
+        rot: Double,
+    ): ApiResult<LobbyState> = request(
+        "POST", "/api/games/${enc(gameId)}/lobby/heartbeat", token,
+        lobbyBody(character, x, y, z, rot),
+    ).map { LobbyState.fromJson(it) }
+
+    override fun lobbyLeave(token: String, gameId: String): ApiResult<Unit> =
+        request("POST", "/api/games/${enc(gameId)}/lobby/leave", token).map { }
+
+    private fun lobbyBody(
+        character: String,
+        x: Double,
+        y: Double,
+        z: Double,
+        rot: Double,
+    ): JSONObject = JSONObject()
+        .put("character", if (character == "girl") "girl" else "boy")
+        .put("x", finiteOrZero(x)).put("y", finiteOrZero(y))
+        .put("z", finiteOrZero(z)).put("rot", finiteOrZero(rot))
+
+    private fun finiteOrZero(value: Double): Double =
+        if (value.isFinite()) value else 0.0
 
     // ---- transport -------------------------------------------------------
 
