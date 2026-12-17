@@ -361,12 +361,14 @@ class AppState(
     fun playGame(game: Game) {
         val current = token ?: run { openAuth(); return }
         if (downloadProgress != null) return
+        downloadProgress = DownloadProgress(game.id, 0, 0)
         scope.launch {
             val localVersion = downloads.localVersion(game.id)
             val manifestResult = io { api.createDownloadSession(current, game.id) }
             val manifest = when (manifestResult) {
                 is ApiResult.Ok -> manifestResult.value
                 is ApiResult.Err -> {
+                    downloadProgress = null
                     message = manifestResult.message
                     return@launch
                 }
@@ -393,6 +395,7 @@ class AppState(
                     downloads.verifyLocalPackage(game.id, signedManifest.contentHash)
                 }
                 if (verified) {
+                    downloadProgress = null
                     launchNative(game, localFile.absolutePath, signedManifest.entryScene)
                     return@launch
                 }
