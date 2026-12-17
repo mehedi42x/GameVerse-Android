@@ -662,6 +662,16 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSessionStatus(
   return newString(env, status);
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_gameverse_app_nativebridge_NativeRuntime_nativePlayerPosition(JNIEnv* env, jclass) {
+  Host& h = host();
+  std::lock_guard<std::mutex> lock(h.mutex);
+  gv::Vec3 p = h.session.started() ? h.session.playerPos() : gv::Vec3{};
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), "%.3f,%.3f,%.3f", p.x, p.y, p.z);
+  return newString(env, buf);
+}
+
 // Declared HUD elements with host-resolved values, as a JSON array
 // string for the Kotlin HUD: [{id,kind,label,anchor,value,max}].
 // vars.* / player.health etc. resolve from the runtime kernel.
