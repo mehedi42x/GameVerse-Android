@@ -281,9 +281,25 @@ class HttpGameDownloadManager(
                 "Package Ed25519 signature invalid — download refused"
             }
         } catch (e: Exception) {
-            // Unsupported algorithm (older Android) or bad key/signature:
-            // fail closed, never fall back to hash-only in required mode.
-            "Package signature could not be verified — download refused"
+            // JCA Ed25519 is API 33+ and absent on some providers/images
+            // (API 33 x86_64 emulator throws NoSuchAlgorithmException);
+            // minSdk is 24. Fall back to pure-Kotlin RFC 8032 verify —
+            // still fail-closed, never hash-only in required mode.
+            Log.w(
+                "GameVerse",
+                "download JCA Ed25519 unavailable (" + e.javaClass.simpleName +
+                    "), using pure-Kotlin verify",
+            )
+            if (Ed25519Verify.verify(
+                    hexToBytes(key),
+                    hash.toByteArray(Charsets.UTF_8),
+                    hexToBytes(sig),
+                )
+            ) {
+                null
+            } else {
+                "Package signature could not be verified — download refused"
+            }
         }
     }
 
