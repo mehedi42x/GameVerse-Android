@@ -32,6 +32,10 @@ import com.gameverse.app.core.CrashCapture
 import com.gameverse.app.data.settings.AppSettings
 import com.gameverse.app.data.settings.GraphicsQuality
 import com.gameverse.app.data.settings.SharedPrefsSettingsStore
+import com.gameverse.app.data.auth.KeyStoreTokenStore
+import com.gameverse.app.data.remote.HttpGameVerseApi
+import com.gameverse.app.data.voice.VoiceSignaling
+import com.gameverse.app.data.voice.WebRtcVoiceTransport
 import com.gameverse.app.nativebridge.NativeRuntime
 import org.json.JSONArray
 import kotlin.math.hypot
@@ -86,6 +90,9 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var buttons = 0
     private var speakerMuted = false
     private lateinit var settings: AppSettings
+    private var voiceTransport: WebRtcVoiceTransport? = null
+    private var voiceJoined = false
+    private var micMuted = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -162,6 +169,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 overlayButton("Spk") {
                     speakerMuted = !speakerMuted
                     NativeRuntime.voiceSetSpeakerMuted(speakerMuted)
+                    voiceTransport?.setSpeakerMuted(speakerMuted)
                     (it as Button).text = if (speakerMuted) "Mute" else "Spk"
                 },
                 corner(Gravity.TOP or Gravity.START, 124, 12),
@@ -262,6 +270,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     override fun onDestroy() {
         if (isFinishing) {
+            voiceTransport?.leave()
+            voiceJoined = false
             NativeRuntime.voiceLeave()
             NativeRuntime.onDestroy()
         }
@@ -547,11 +557,20 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     }
 
     private fun joinOrToggleMute() {
-        // Fails closed until a WebRTC transport is bundled; the
-        // status line shows the native voice state either way.
-        val joined = NativeRuntime.voiceJoin(gameId, lobbyId, micPermission = true)
-        if (joined) {
-            NativeRuntime.voiceSetMuted(false)
+        val token = KeyStoreTokenStore(this).load()
+        if (token.isNullOrBlank() || lobbyId.isBlank()) return
+        val transport = voiceTransport ?: WebRtcVoiceTransport(
+            this,
+            VoiceSignaling(HttpGameVerseApi(), token),
+        ) { NativeRuntime.playerPosition() }.also { voiceTransport = it }
+        if (!voiceJoined) {
+            voiceJoined = transport.join(gameId, lobbyId)
+            NativeRuntime.voiceJoin(gameId, lobbyId, micPermission = true)
+        }
+        if (voiceJoined) {
+            micMuted = !micMuted
+            transport.setMicMuted(micMuted)
+            NativeRuntime.voiceSetMuted(micMuted)
         }
     }
 
@@ -783,15 +802,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         (value * resources.displayMetrics.density).toInt()
 
     private fun hideSystemBars() {
-        // DecorView/insets controller may not exist before setContentView
-        // on some OEM builds (M12 crash); defer until attached.
-        val decor = window.decorView
-        if (decor.windowInsetsController == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            decor.post { hideSystemBars() }
-            return
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            decor.windowInsetsController?.let { controller ->
+            window.insetsController?.let { controller ->
                 controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
                 controller.systemBarsBehavior =
                     WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
