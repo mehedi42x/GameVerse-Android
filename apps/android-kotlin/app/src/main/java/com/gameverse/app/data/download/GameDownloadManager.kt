@@ -1,6 +1,7 @@
 package com.gameverse.app.data.download
 
 import android.content.Context
+import android.util.Log
 import com.gameverse.app.core.AppConfig
 import com.gameverse.app.data.model.PackageManifest
 import java.io.File
@@ -89,13 +90,14 @@ class HttpGameDownloadManager(
             if (signature != null && !HEX_64.matches(signature)) {
                 return DownloadResult.Failure("Package signature malformed — download refused")
             }
-            verifyManifestSignature(manifest)?.let { return DownloadResult.Failure(it) }
+            Log.i("GameVerse", "download stage=signature-verify")
+            verifyManifestSignature(manifest)?.let { Log.w("GameVerse", "download signature refused: " + it); return DownloadResult.Failure(it) }
             val alreadyHave = if (partFile.exists()) partFile.length() else 0L
             val url = resolveDownloadUrl(manifest.downloadUrl)
                 ?: return DownloadResult.Failure("Package download URL is not trusted")
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
-                readTimeout = 60_000
+                readTimeout = 20_000
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "GameVerse-Android/${AppConfig.APP_VERSION}")
                 setRequestProperty("X-GameVerse-Client", "android-kotlin")
@@ -105,7 +107,9 @@ class HttpGameDownloadManager(
                 }
                 if (alreadyHave > 0) setRequestProperty("Range", "bytes=$alreadyHave-")
             }
+            Log.i("GameVerse", "download stage=connect url=" + url)
             val status = connection.responseCode
+            Log.i("GameVerse", "download stage=http status=" + status)
             // 206 = resume accepted; 200 = server sent the whole payload.
             val append = status == HttpURLConnection.HTTP_PARTIAL && alreadyHave > 0
             if (status != HttpURLConnection.HTTP_OK && !append) {
