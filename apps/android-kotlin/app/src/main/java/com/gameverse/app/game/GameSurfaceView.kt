@@ -48,20 +48,29 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
         keepScreenOn = true
     }
 
+    private var attached = false
+
     override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceAlive = true
-        // Attach may fail (no Vulkan device): GameActivity's frame loop
-        // then draws the CPU fallback with rendererStatus() as reason.
-        NativeRuntime.attachSurface(holder.surface)
-        onSurfaceReady?.invoke()
+        // Do not attach yet: during the portrait->landscape transition
+        // surfaceCreated can fire with a zero/stale size, and creating
+        // a Vulkan swapchain then crashes some Mali drivers. Attach in
+        // surfaceChanged once a real size is known.
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        if (!attached) {
+            attached = true
+            NativeRuntime.attachSurface(holder.surface)
+            onSurfaceReady?.invoke()
+        }
         NativeRuntime.surfaceChanged(width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceAlive = false
+        attached = false
         NativeRuntime.detachSurface()
         onSurfaceGone?.invoke()
     }
