@@ -23,6 +23,7 @@ data class AppSettings(
     val showFps: Boolean = false,
     val invertCamera: Boolean = false,
     val showOnlineStatus: Boolean = true,
+    val resolutionPercent: Int = 100, // 50..100
 )
 
 interface SettingsStore {
@@ -49,6 +50,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         showFps = prefs.getBoolean("show_fps", false),
         invertCamera = prefs.getBoolean("invert_camera", false),
         showOnlineStatus = prefs.getBoolean("online_status", true),
+        resolutionPercent = prefs.getInt("resolution_percent", 100).coerceIn(50, 100),
     )
 
     override fun save(settings: AppSettings) {
@@ -65,6 +67,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putBoolean("show_fps", settings.showFps)
             .putBoolean("invert_camera", settings.invertCamera)
             .putBoolean("online_status", settings.showOnlineStatus)
+            .putInt("resolution_percent", settings.resolutionPercent.coerceIn(50, 100))
             .apply()
     }
 

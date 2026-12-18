@@ -100,6 +100,10 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private lateinit var errorText: TextView
     private lateinit var settingsPanel: LinearLayout
     private lateinit var contextButton: Button
+    private lateinit var fpsView: TextView
+    private val hudButtons = LinkedHashMap<String, View>()
+    private var hudEditMode = false
+    private var hudEditBar: LinearLayout? = null
     private var title: String = "GameVerse"
     private var character: String = "boy"
     private var gameId: String = ""
@@ -202,6 +206,11 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         contextButton.visibility =
             if (NativeRuntime.contextLabel().isEmpty()) View.GONE else View.VISIBLE
         bindHoldButton(contextButton, NativeRuntime.BTN_CONTEXT)
+        fpsView = TextView(this).apply {
+            setTextColor(Color.rgb(0xF2,0xF4,0xFF)); textSize=13f
+            background=pillBackground(); setPadding(dp(10),dp(6),dp(10),dp(6))
+            text="-- FPS"; visibility=if(settings.showFps) View.VISIBLE else View.GONE
+        }
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(0x0B, 0x10, 0x20))
@@ -241,6 +250,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 },
                 corner(Gravity.TOP or Gravity.END, 12, 12),
             )
+            addView(fpsView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,dp(48),Gravity.TOP or Gravity.END).apply{setMargins(dp(12),dp(12),dp(68),dp(12))})
             // Joystick bottom-left (floating, left half).
             addView(
                 JoystickView(this@GameActivity) { x, y ->
@@ -253,6 +263,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             // Run on the left side, above the joystick.
             val runButton = controlButton("controls/run.webp", "Run")
             bindHoldButton(runButton, NativeRuntime.BTN_RUN)
+            hudButtons["run"]=runButton
             addView(
                 runButton,
                 FrameLayout.LayoutParams(dp(64), dp(64), Gravity.BOTTOM or Gravity.START)
@@ -262,14 +273,19 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             // contextual action left of Jump, above Lie. All 64dp.
             val sitButton = controlButton("controls/sit.webp", "Sit")
             bindHoldButton(sitButton, NativeRuntime.BTN_SIT)
+            hudButtons["sit"]=sitButton
             addView(sitButton, bottomEnd(12, 12))
             val jumpButton = controlButton("controls/jump.webp", "Jump")
             bindHoldButton(jumpButton, NativeRuntime.BTN_JUMP)
+            hudButtons["jump"]=jumpButton
             addView(jumpButton, bottomEnd(12, 88))
             val lieButton = controlButton("controls/lie.webp", "Lie")
             bindHoldButton(lieButton, NativeRuntime.BTN_LIE)
+            hudButtons["lie"]=lieButton
             addView(lieButton, bottomEnd(88, 12))
+            hudButtons["context"]=contextButton
             addView(contextButton, bottomEnd(88, 88))
+            applyHudLayout()
             // Popups last (above HUD): chat top-left, settings top-right.
             addView(
                 chatPanel,
@@ -291,6 +307,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             )
         }
         setContentView(root)
+        surfaceView.post { applyResolution() }
         contentViewSet = true
         hideSystemBars()
         surfaceView.requestFocus()
@@ -440,6 +457,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 append('\n')
                 append(roomStatusLine())
                 if (settings.showFps) append(" • $fpsValue FPS")
+            fpsView.visibility=if(settings.showFps) View.VISIBLE else View.GONE
+            if(settings.showFps) fpsView.text="$fpsValue FPS"
             }
             refreshDeclaredHud()
             val label = NativeRuntime.contextLabel()
@@ -622,8 +641,15 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     // Leave at top). Controls edit-buttons not yet in native HUD.
     private fun buildSettingsPanel(): LinearLayout = panel().apply {
         visibility = View.GONE
-        addView(overlayButton("Leave game") { finish() })
-        addView(panelTitle("Settings"))
+        val headRow = LinearLayout(this@GameActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(panelTitle("Settings"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(iconButton("icons/leave.webp", "Leave game") { finish() },
+                LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(overlayButton("✕") { this@apply.visibility = View.GONE })
+        }
+        addView(headRow)
         fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit) {
             val b = overlayButton("") {}
             fun refresh() { b.text = "$label: ${if (get()) "on" else "off"}" }
@@ -687,6 +713,10 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         toggle("Show FPS", { settings.showFps }) {
             settings = settings.copy(showFps = it)
         }
+        slider("Resolution", 50, 100, { settings.resolutionPercent }) {
+            settings = settings.copy(resolutionPercent = it); applyResolution()
+        }
+        addView(overlayButton("Custom HUD: Edit buttons") { startHudEdit() })
         addView(overlayButton("Restart") { recreate() })
         addView(overlayButton("Close") { visibility = View.GONE })
     }
@@ -1229,22 +1259,114 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             setOnClickListener { onClick(it) }
         }
 
-    /** Engine control button with the platform icon asset, text fallback. */
-    private fun controlButton(assetPath: String, label: String): Button {
-        val button = overlayButton(label) {}
+    /** Engine control button: exact Capacitor icon, transparent glass
+     *  + blue rim, press = glow only (no scale), instant on touch. */
+    private fun controlButton(assetPath: String, label: String): ImageButton {
+        val button = ImageButton(this).apply {
+            contentDescription = label
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = glassButtonBackground()
+            stateListAnimator = null
+        }
         try {
             val bitmap = assets.open(assetPath).use { BitmapFactory.decodeStream(it) }
-            if (bitmap != null) {
-                button.text = ""
-                button.background = pillBackground()
-                val drawable = android.graphics.drawable.BitmapDrawable(resources, bitmap)
-                button.setCompoundDrawablesWithIntrinsicBounds(null, drawable, null, null)
-            }
-        } catch (e: Exception) {
-            // Keep the text label.
-        }
-        button.contentDescription = label
+            if (bitmap != null) button.setImageBitmap(bitmap)
+        } catch (e: Exception) { }
         return button
+    }
+
+    private fun glassButtonBackground(): android.graphics.drawable.StateListDrawable {
+        fun shape(fill: Int, stroke: Int, width: Int) = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill); setStroke(dp(width), stroke)
+        }
+        return android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed),
+                shape(Color.argb(0x55,0x38,0xBD,0xF8), Color.rgb(0xBA,0xE6,0xFD), 3))
+            addState(intArrayOf(),
+                shape(Color.argb(0x33,0x16,0x1D,0x33), Color.rgb(0x38,0xBD,0xF8), 2))
+        }
+    }
+
+    // ---- Custom HUD: drag/resize persist (Capacitor Edit buttons) ----
+    private fun hudPrefs() = getSharedPreferences("gv_hud", Context.MODE_PRIVATE)
+    private fun applyHudLayout() {
+        val prefs = hudPrefs()
+        for ((name, view) in hudButtons) {
+            val scale = prefs.getFloat("hud_${name}_scale", 1f).coerceIn(0.7f, 1.4f)
+            view.scaleX = scale; view.scaleY = scale
+            view.translationX = prefs.getFloat("hud_${name}_dx", 0f)
+            view.translationY = prefs.getFloat("hud_${name}_dy", 0f)
+        }
+    }
+    private fun startHudEdit() {
+        settingsPanel.visibility = View.GONE
+        hudEditMode = true
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = pillBackground(); setPadding(dp(10),dp(8),dp(10),dp(8))
+            addView(panelText("Drag buttons. Tap + / - after selecting."))
+            addView(overlayButton("+") { resizeSelectedHud(0.1f) })
+            addView(overlayButton("-") { resizeSelectedHud(-0.1f) })
+            addView(overlayButton("Reset") {
+                hudPrefs().edit().clear().apply(); applyHudLayout()
+            })
+            addView(overlayButton("Done") { stopHudEdit() })
+        }
+        hudEditBar = bar
+        (window.decorView as? android.view.ViewGroup)?.let { root ->
+            // root is decor; content is first child frame
+            val content = (root.getChildAt(0) as? android.view.ViewGroup)
+            content?.addView(bar, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{ setMargins(dp(12),dp(64),dp(12),dp(12)) })
+        }
+        for ((name, view) in hudButtons) attachHudDrag(name, view)
+    }
+    private var hudSelected: String? = null
+    private fun resizeSelectedHud(delta: Float) {
+        val name = hudSelected ?: return
+        val prefs = hudPrefs()
+        val scale = (prefs.getFloat("hud_${name}_scale",1f)+delta).coerceIn(0.7f,1.4f)
+        prefs.edit().putFloat("hud_${name}_scale",scale).apply()
+        applyHudLayout()
+    }
+    private fun attachHudDrag(name: String, view: View) {
+        var lastX=0f; var lastY=0f
+        view.setOnTouchListener { v, e ->
+            if (!hudEditMode) return@setOnTouchListener false
+            when(e.actionMasked){
+                MotionEvent.ACTION_DOWN->{ hudSelected=name; lastX=e.rawX; lastY=e.rawY; v.isPressed=true; true }
+                MotionEvent.ACTION_MOVE->{
+                    v.translationX += e.rawX-lastX; v.translationY += e.rawY-lastY
+                    lastX=e.rawX; lastY=e.rawY; true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL->{
+                    v.isPressed=false
+                    hudPrefs().edit().putFloat("hud_${name}_dx",v.translationX)
+                        .putFloat("hud_${name}_dy",v.translationY).apply(); true }
+                else->false
+            }
+        }
+    }
+    private fun stopHudEdit() {
+        hudEditMode=false
+        hudEditBar?.let{ (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        hudEditBar=null
+        // Restore hold bindings (drag listener replaced them).
+        val bits=mapOf("run" to NativeRuntime.BTN_RUN,"sit" to NativeRuntime.BTN_SIT,
+            "jump" to NativeRuntime.BTN_JUMP,"lie" to NativeRuntime.BTN_LIE,
+            "context" to NativeRuntime.BTN_CONTEXT)
+        for((name,view) in hudButtons) bits[name]?.let{ bindHoldButton(view,it) }
+    }
+    private fun applyResolution() {
+        val pct = settings.resolutionPercent.coerceIn(50,100)
+        surfaceView.post {
+            val w = (surfaceView.width * pct / 100).coerceAtLeast(320)
+            val h = (surfaceView.height * pct / 100).coerceAtLeast(180)
+            if (pct >= 100) surfaceView.holder.setSizeFromLayout()
+            else surfaceView.holder.setFixedSize(w,h)
+        }
     }
 
     private fun iconButton(
@@ -1269,12 +1391,14 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     }
 
     /** Hold-to-press engine button: sets/clears its bit in [buttons]. */
-    private fun bindHoldButton(button: Button, bit: Int) {
+    private fun bindHoldButton(button: View, bit: Int) {
         button.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (hudEditMode) return@setOnTouchListener false
                     buttons = buttons or bit
                     view.isPressed = true
+                    view.refreshDrawableState()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -1356,6 +1480,9 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         private val onMove: (Float, Float) -> Unit,
     ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val baseBitmap = try {
+            assets.open("controls/joystick.webp").use { BitmapFactory.decodeStream(it) }
+        } catch (e: Exception) { null }
         private var knobX = 0f
         private var knobY = 0f
         private var active = false
@@ -1364,6 +1491,11 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             val cx = width / 2f
             val cy = height / 2f
             val radius = minOf(width, height) / 2f - dp(6)
+            if (baseBitmap != null) {
+                val d = radius * 2
+                canvas.drawBitmap(baseBitmap, null,
+                    android.graphics.RectF(cx-radius, cy-radius, cx+radius, cy+radius), paint)
+            }
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(2).toFloat()
             paint.color = Color.argb(0xAA, 0x7C, 0x5C, 0xFF)
