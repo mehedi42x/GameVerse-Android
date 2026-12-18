@@ -56,6 +56,7 @@ import com.gameverse.app.ui.components.GvCard
 import com.gameverse.app.ui.components.GvIcon
 import com.gameverse.app.ui.components.GvIconButton
 import com.gameverse.app.ui.components.GvOutlineButton
+import com.gameverse.app.ui.components.GvPlayButton
 import com.gameverse.app.ui.components.GvRow
 import com.gameverse.app.ui.components.GvSwitch
 import com.gameverse.app.ui.components.GvTextField
@@ -385,7 +386,7 @@ fun GameDetailsScreen(state: AppState, game: Game) {
                 }
             }
             Spacer(Modifier.height(16.dp))
-            GvButton(
+            GvPlayButton(
                 text = when {
                     !state.isSignedIn -> "▶ Play"
                     localVersion != null && localVersion == game.currentVersion -> "▶ Play"

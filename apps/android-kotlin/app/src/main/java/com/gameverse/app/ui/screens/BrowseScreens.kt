@@ -157,6 +157,7 @@ fun HomeScreen(state: AppState) {
                             GvSmallButton(
                                 if (installed.updateAvailable) "Update" else "Play",
                                 onClick = { state.playGame(game) },
+                                play = !installed.updateAvailable,
                             )
                         }
                     }
@@ -358,7 +359,7 @@ fun GamesScreen(state: AppState) {
                                     fontSize = 12.5.sp,
                                 )
                             }
-                            GvSmallButton("Play", onClick = { state.playGame(game) })
+                            GvSmallButton("Play", onClick = { state.playGame(game) }, play = true)
                             GvSmallButton(
                                 "Remove",
                                 onClick = { state.toggleFavorite(game) },
@@ -452,6 +453,7 @@ fun GamesScreen(state: AppState) {
                                 GvSmallButton(
                                     if (installed.updateAvailable) "Update" else "Play",
                                     onClick = { state.playGame(game) },
+                                    play = !installed.updateAvailable,
                                 )
                             }
                             GvSmallButton(

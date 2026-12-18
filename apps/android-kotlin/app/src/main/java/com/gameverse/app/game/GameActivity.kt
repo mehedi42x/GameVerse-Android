@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
@@ -124,6 +125,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var camDY = 0f
     private var buttons = 0
     private var speakerMuted = false
+    private var micButton: android.widget.ImageButton? = null
+    private var speakerButton: android.widget.ImageButton? = null
     private lateinit var settings: AppSettings
     private var voiceTransport: WebRtcVoiceTransport? = null
     private var voiceJoined = false
@@ -206,10 +209,14 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         contextButton.visibility =
             if (NativeRuntime.contextLabel().isEmpty()) View.GONE else View.VISIBLE
         bindHoldButton(contextButton, NativeRuntime.BTN_CONTEXT)
+        // FPS: plain number only - no background, no round/pill
+        // (owner order 2026-12-18). Shadow keeps it readable.
         fpsView = TextView(this).apply {
-            setTextColor(Color.rgb(0xF2,0xF2,0xF4)); textSize=13f
-            background=pillBackground(); setPadding(dp(10),dp(6),dp(10),dp(6))
-            text="-- FPS"; visibility=if(settings.showFps) View.VISIBLE else View.GONE
+            setTextColor(Color.WHITE); textSize=14f
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(6f, 0f, 2f, Color.BLACK)
+            background = null; setPadding(0, 0, 0, 0)
+            text="--"; visibility=if(settings.showFps) View.VISIBLE else View.GONE
         }
 
         val root = FrameLayout(this).apply {
@@ -221,19 +228,16 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 iconButton("hud/chat.png", "Chat") { togglePanel(chatPanel) },
                 corner(Gravity.TOP or Gravity.START, 12, 12),
             )
-            addView(
-                iconButton("hud/mic.png", "Voice") { onMicPressed() },
-                corner(Gravity.TOP or Gravity.START, 68, 12),
-            )
-            addView(
-                overlayButton("Spk") {
-                    speakerMuted = !speakerMuted
-                    NativeRuntime.voiceSetSpeakerMuted(speakerMuted)
-                    voiceTransport?.setSpeakerMuted(speakerMuted)
-                    (it as Button).text = if (speakerMuted) "Mute" else "Spk"
-                },
-                corner(Gravity.TOP or Gravity.START, 124, 12),
-            )
+            micButton = iconButton("hud/mic-off.png", "Voice") { onMicPressed() }
+                as? android.widget.ImageButton
+            addView(micButton, corner(Gravity.TOP or Gravity.START, 68, 12))
+            speakerButton = iconButton("hud/speaker.png", "Speaker") {
+                speakerMuted = !speakerMuted
+                NativeRuntime.voiceSetSpeakerMuted(speakerMuted)
+                voiceTransport?.setSpeakerMuted(speakerMuted)
+                setHudIcon(speakerButton, if (speakerMuted) "hud/speaker-off.png" else "hud/speaker.png")
+            } as? android.widget.ImageButton
+            addView(speakerButton, corner(Gravity.TOP or Gravity.START, 124, 12))
             // Settings top-right.
             addView(
                 iconButton("hud/settings.png", "Settings") {
@@ -241,7 +245,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 },
                 corner(Gravity.TOP or Gravity.END, 12, 12),
             )
-            addView(fpsView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,dp(48),Gravity.TOP or Gravity.END).apply{setMargins(dp(12),dp(12),dp(68),dp(12))})
+            addView(fpsView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP or Gravity.END).apply{setMargins(dp(12),dp(24),dp(72),dp(12))})
             // Joystick bottom-left (floating, left half).
             addView(
                 JoystickView(this@GameActivity) { x, y ->
@@ -292,7 +296,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             )
             addView(
                 settingsPanel,
-                FrameLayout.LayoutParams(dp(280), FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams(dp(320), FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.TOP or Gravity.END)
                     .apply { setMargins(dp(12), dp(68), dp(12), dp(12)) },
             )
@@ -438,7 +442,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         if (nowMs - lastStatusMs > 400) {
             lastStatusMs = nowMs
             fpsView.visibility=if(settings.showFps) View.VISIBLE else View.GONE
-            if(settings.showFps) fpsView.text="$fpsValue FPS"
+            if(settings.showFps) fpsView.text="$fpsValue"
             refreshDeclaredHud()
             val label = NativeRuntime.contextLabel()
             contextButton.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
@@ -616,29 +620,131 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     // In-game settings: ONLY exit, sensitivity, camera zoom,
     // graphics, FPS show, custom HUD (owner order 2026-12-18).
+    // Premium brand panel: Deep Black/Charcoal, Electric Purple,
+    // Neon Blue, Neutral Gray (GameVerse-Brand tokens).
     private fun buildSettingsPanel(): LinearLayout = panel().apply {
         visibility = View.GONE
+        elevation = dp(18).toFloat()
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.rgb(0x15, 0x18, 0x21), Color.rgb(0x0B, 0x0D, 0x12)),
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setStroke(dp(1), Color.rgb(0x2A, 0x31, 0x45))
+        }
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+
+        fun card(): LinearLayout = LinearLayout(this@GameActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.argb(0xCC, 0x1D, 0x23, 0x33))
+                setStroke(dp(1), Color.rgb(0x2A, 0x31, 0x45))
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, 0) }
+        }
+        fun optionLabel(text: String) = TextView(this@GameActivity).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.02f
+        }
+        fun valueChip() = TextView(this@GameActivity).apply {
+            setTextColor(Color.rgb(0x35, 0xC8, 0xFF))
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.argb(0x33, 0x76, 0x57, 0xFF))
+                setStroke(dp(1), Color.argb(0x88, 0x76, 0x57, 0xFF))
+            }
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+        }
+        fun labelRow(label: String, chip: TextView) =
+            LinearLayout(this@GameActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(optionLabel(label), LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(chip)
+            }
+
+        // Header: title + exit (top, owner rule).
         val headRow = LinearLayout(this@GameActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(panelTitle("Settings"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(iconButton("hud/exit.png", "Exit") { finish() },
-                LinearLayout.LayoutParams(dp(48), dp(48)))
+            val titles = LinearLayout(this@GameActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@GameActivity).apply {
+                    text = "Settings"
+                    setTextColor(Color.WHITE)
+                    textSize = 19f
+                    typeface = Typeface.DEFAULT_BOLD
+                    letterSpacing = 0.01f
+                })
+                addView(TextView(this@GameActivity).apply {
+                    text = "GAME"
+                    setTextColor(Color.rgb(0x35, 0xC8, 0xFF))
+                    textSize = 10f
+                    typeface = Typeface.DEFAULT_BOLD
+                    letterSpacing = 0.28f
+                })
+            }
+            addView(titles, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val exit = iconButton("hud/exit.png", "Exit") { finish() }
+            exit.background = android.graphics.drawable.StateListDrawable().apply {
+                fun shape(fill: Int, stroke: Int, w: Int) = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(w), stroke)
+                }
+                addState(intArrayOf(android.R.attr.state_pressed),
+                    shape(Color.argb(0x66, 0xFF, 0x4D, 0x5E), Color.rgb(0xFF, 0x4D, 0x5E), 2))
+                addState(intArrayOf(),
+                    shape(Color.argb(0x2E, 0xFF, 0x4D, 0x5E), Color.argb(0x66, 0xFF, 0x4D, 0x5E), 1))
+            }
+            addView(exit, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
         addView(headRow)
+        // Accent divider.
+        addView(View(this@GameActivity).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(0x76, 0x57, 0xFF), Color.rgb(0x35, 0xC8, 0xFF)),
+            ).apply { cornerRadius = dp(999).toFloat() }
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(3))
+                .apply { setMargins(0, dp(10), 0, dp(2)) }
+        })
+
         fun slider(label: String, min: Int, max: Int, get: () -> Int, set: (Int) -> Unit) {
-            val t = panelText("")
-            fun refresh() { t.text = "$label: ${get()}%" }
-            refresh(); addView(t)
-            addView(SeekBar(this@GameActivity).apply {
-                this.max = max - min
-                progress = get() - min
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar?, v: Int, user: Boolean) {
-                        if (user) { set(min + v); saveAndApplySettings(); refresh() }
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar?) {}
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+            val chip = valueChip()
+            fun refresh() { chip.text = "${get()}%" }
+            refresh()
+            addView(card().apply {
+                addView(labelRow(label, chip))
+                addView(SeekBar(this@GameActivity).apply {
+                    this.max = max - min
+                    progress = get() - min
+                    progressTintList = ColorStateList.valueOf(Color.rgb(0x76, 0x57, 0xFF))
+                    progressBackgroundTintList =
+                        ColorStateList.valueOf(Color.rgb(0x2A, 0x31, 0x45))
+                    thumbTintList = ColorStateList.valueOf(Color.rgb(0x35, 0xC8, 0xFF))
+                    setPadding(dp(2), dp(10), dp(2), 0)
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: SeekBar?, v: Int, user: Boolean) {
+                            if (user) { set(min + v); saveAndApplySettings(); refresh() }
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: SeekBar?) {}
+                    })
                 })
             })
         }
@@ -648,30 +754,123 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         slider("Camera zoom", 33, 133, { settings.cameraDistancePercent }) {
             settings = settings.copy(cameraDistancePercent = it)
         }
-        val qualityButton = overlayButton("") {}
-        fun refreshQuality() {
-            qualityButton.text = "Graphics: ${settings.graphicsQuality.name.lowercase()}"
-        }
-        qualityButton.setOnClickListener {
-            val next = when (settings.graphicsQuality) {
-                GraphicsQuality.LOW -> GraphicsQuality.HIGH
-                GraphicsQuality.HIGH -> GraphicsQuality.ULTRA
-                GraphicsQuality.ULTRA -> GraphicsQuality.LOW
+
+        // Graphics: segmented Low / High / Ultra.
+        val segButtons = mutableListOf<TextView>()
+        fun refreshGraphics() {
+            val values = listOf(GraphicsQuality.LOW, GraphicsQuality.HIGH, GraphicsQuality.ULTRA)
+            segButtons.forEachIndexed { i, b ->
+                val selected = settings.graphicsQuality == values[i]
+                b.setTextColor(if (selected) Color.WHITE else Color.rgb(0x92, 0x98, 0xA5))
+                b.background = if (selected) GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.rgb(0x76, 0x57, 0xFF), Color.rgb(0x35, 0xC8, 0xFF)),
+                ).apply { cornerRadius = dp(12).toFloat() }
+                else GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.argb(0x55, 0x0B, 0x0D, 0x12))
+                }
             }
-            settings = settings.copy(graphicsQuality = next)
-            saveAndApplySettings(); refreshQuality()
         }
-        refreshQuality(); addView(qualityButton)
-        val fpsButton = overlayButton("") {}
+        addView(card().apply {
+            addView(optionLabel("Graphics"))
+            val seg = LinearLayout(this@GameActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            listOf(
+                "Low" to GraphicsQuality.LOW,
+                "High" to GraphicsQuality.HIGH,
+                "Ultra" to GraphicsQuality.ULTRA,
+            ).forEach { (label, value) ->
+                val b = TextView(this@GameActivity).apply {
+                    text = label
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(9), 0, dp(9))
+                    isClickable = true
+                    setOnClickListener {
+                        settings = settings.copy(graphicsQuality = value)
+                        saveAndApplySettings(); refreshGraphics()
+                    }
+                }
+                segButtons += b
+                seg.addView(b, LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                ).apply { setMargins(dp(3), 0, dp(3), 0) })
+            }
+            addView(seg)
+        })
+        refreshGraphics()
+
+        // Show FPS: label + toggle pill.
+        val fpsToggle = TextView(this@GameActivity).apply {
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            isClickable = true
+        }
         fun refreshFps() {
-            fpsButton.text = "Show FPS: ${if (settings.showFps) "on" else "off"}"
+            val on = settings.showFps
+            fpsToggle.text = if (on) "ON" else "OFF"
+            fpsToggle.setTextColor(if (on) Color.WHITE else Color.rgb(0x92, 0x98, 0xA5))
+            fpsToggle.background = if (on) GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(0x76, 0x57, 0xFF), Color.rgb(0x35, 0xC8, 0xFF)),
+            ).apply { cornerRadius = dp(999).toFloat() }
+            else GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.argb(0x55, 0x0B, 0x0D, 0x12))
+                setStroke(dp(1), Color.rgb(0x2A, 0x31, 0x45))
+            }
         }
-        fpsButton.setOnClickListener {
+        fpsToggle.setOnClickListener {
             settings = settings.copy(showFps = !settings.showFps)
             saveAndApplySettings(); refreshFps()
         }
-        refreshFps(); addView(fpsButton)
-        addView(overlayButton("Custom HUD") { startHudEdit() })
+        refreshFps()
+        addView(card().apply {
+            addView(LinearLayout(this@GameActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(optionLabel("Show FPS"), LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(fpsToggle)
+            })
+        })
+
+        // Custom HUD: full-width row, press glow only (no scale).
+        addView(card().apply {
+            isClickable = true
+            background = android.graphics.drawable.StateListDrawable().apply {
+                fun shape(fill: Int, stroke: Int) = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(16).toFloat()
+                    setColor(fill); setStroke(dp(1), stroke)
+                }
+                addState(intArrayOf(android.R.attr.state_pressed),
+                    shape(Color.argb(0x55, 0x76, 0x57, 0xFF), Color.rgb(0x35, 0xC8, 0xFF)))
+                addState(intArrayOf(),
+                    shape(Color.argb(0xCC, 0x1D, 0x23, 0x33), Color.rgb(0x2A, 0x31, 0x45)))
+            }
+            setOnClickListener { startHudEdit() }
+            addView(LinearLayout(this@GameActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(optionLabel("Custom HUD"), LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(this@GameActivity).apply {
+                    text = "›"
+                    setTextColor(Color.rgb(0x35, 0xC8, 0xFF))
+                    textSize = 22f
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+            })
+        })
     }
 
     private fun togglePanel(panel: View) {
@@ -1049,6 +1248,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             micMuted = !micMuted
             transport.setMicMuted(micMuted)
             NativeRuntime.voiceSetMuted(micMuted)
+            setHudIcon(micButton, if (micMuted) "hud/mic-off.png" else "hud/mic.png")
         }
     }
 
@@ -1236,9 +1436,33 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
         return android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed),
-                shape(Color.argb(0x33,0xC9,0xC9,0xD1), Color.rgb(0xE8,0xE8,0xEC), 3))
+                shape(Color.argb(0x55,0x7C,0x5C,0xFF), Color.rgb(0x35,0xC8,0xFF), 3))
             addState(intArrayOf(),
                 shape(Color.TRANSPARENT, Color.TRANSPARENT, 0))
+        }
+    }
+
+    /** Swap a HUD icon asset (mic/speaker on-off states). */
+    private fun setHudIcon(button: android.widget.ImageButton?, assetPath: String) {
+        if (button == null) return
+        try {
+            val bitmap = assets.open(assetPath).use { BitmapFactory.decodeStream(it) }
+            if (bitmap != null) button.setImageBitmap(bitmap)
+        } catch (e: Exception) { }
+    }
+
+    /** Top HUD buttons (chat/mic/speaker/settings): dark glass
+     *  circle, accent ring, press glow only - no scale. */
+    private fun topIconBackground(): android.graphics.drawable.StateListDrawable {
+        fun shape(fill: Int, stroke: Int, width: Int) = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill); setStroke(dp(width), stroke)
+        }
+        return android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed),
+                shape(Color.argb(0xCC,0x2E,0x24,0x70), Color.rgb(0x35,0xC8,0xFF), 3))
+            addState(intArrayOf(),
+                shape(Color.argb(0x99,0x0B,0x0D,0x12), Color.argb(0x88,0x9A,0xA3,0xB5), 1))
         }
     }
 
@@ -1333,9 +1557,10 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             ImageButton(this).apply {
                 setImageBitmap(bitmap)
                 scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-                background = glassButtonBackground()
+                background = topIconBackground()
+                stateListAnimator = null
                 contentDescription = label
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setPadding(dp(7), dp(7), dp(7), dp(7))
                 setOnClickListener { onClick() }
             }
         } catch (e: Exception) {

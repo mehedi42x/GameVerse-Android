@@ -33,6 +33,7 @@ import com.gameverse.app.ui.components.EmptyState
 import com.gameverse.app.ui.components.GvButton
 import com.gameverse.app.ui.components.GvCard
 import com.gameverse.app.ui.components.GvOutlineButton
+import com.gameverse.app.ui.components.GvPlayButton
 import com.gameverse.app.ui.components.GvSmallButton
 import com.gameverse.app.ui.components.GvTopBar
 import com.gameverse.app.ui.components.LoadingRow
@@ -410,7 +411,7 @@ fun InventoryScreen(state: AppState) {
                     val game = state.games.firstOrNull { it.id == entry.gameId }
                     if (game != null) {
                         Spacer(Modifier.height(12.dp))
-                        GvButton(
+                        GvPlayButton(
                             if (entry.updateAvailable) "Update & play" else "Play",
                             onClick = { state.playGame(game) },
                         )

@@ -244,6 +244,37 @@ fun GvButton(
     }
 }
 
+/**
+ * Play button: green->neon-blue gradient, distinct from the
+ * purple primary buttons (owner order 2026-12-18).
+ */
+@Composable
+fun GvPlayButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(16.dp, RoundedCornerShape(999.dp), ambientColor = GvColors.PlayStart, spotColor = GvColors.PlayStart)
+            .clip(RoundedCornerShape(999.dp))
+            .background(GvColors.PlayGradient)
+            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 30.dp, vertical = 17.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = GvColors.PlayText,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Black,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 /** Outline pill button (.btn.outline). */
 @Composable
 fun GvOutlineButton(
@@ -275,13 +306,17 @@ fun GvOutlineButton(
 
 /** Small pill button (.btn.smallBtn) for card rows. */
 @Composable
-fun GvSmallButton(text: String, onClick: () -> Unit, outline: Boolean = false) {
+fun GvSmallButton(text: String, onClick: () -> Unit, outline: Boolean = false, play: Boolean = false) {
     Box(
         modifier = Modifier
+            .then(if (play) Modifier.shadow(10.dp, RoundedCornerShape(999.dp), spotColor = GvColors.PlayStart) else Modifier)
             .clip(RoundedCornerShape(999.dp))
             .background(
-                if (outline) Brush.horizontalGradient(listOf(GvColors.Card, GvColors.Card))
-                else GvColors.PrimaryGradient,
+                when {
+                    outline -> Brush.horizontalGradient(listOf(GvColors.Card, GvColors.Card))
+                    play -> GvColors.PlayGradient
+                    else -> GvColors.PrimaryGradient
+                },
             )
             .then(
                 if (outline) Modifier.border(1.5.dp, GvColors.Outline, RoundedCornerShape(999.dp))
@@ -291,7 +326,7 @@ fun GvSmallButton(text: String, onClick: () -> Unit, outline: Boolean = false) {
             .padding(horizontal = 22.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+        Text(text, color = if (play && !outline) GvColors.PlayText else Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 
@@ -300,14 +335,15 @@ fun GvSmallButton(text: String, onClick: () -> Unit, outline: Boolean = false) {
 fun GvIconButton(icon: String, description: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(44.dp)
+            .shadow(8.dp, CircleShape, spotColor = GvColors.Purple)
             .clip(CircleShape)
-            .background(GvColors.Card2)
-            .border(1.5.dp, GvColors.Line, CircleShape)
+            .background(Brush.linearGradient(listOf(GvColors.Card2, GvColors.Glow)))
+            .border(1.5.dp, GvColors.Outline, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        GvIcon(icon, size = 27.dp)
+        GvIcon(icon, size = 30.dp)
     }
 }
 
@@ -797,15 +833,15 @@ fun GameHero(game: Game?, onPlay: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
-                        .shadow(12.dp, RoundedCornerShape(999.dp), spotColor = GvColors.Violet)
+                        .shadow(12.dp, RoundedCornerShape(999.dp), spotColor = GvColors.PlayStart)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(GvColors.PrimaryGradient)
+                        .background(GvColors.PlayGradient)
                         .clickable { onPlay() }
                         .padding(horizontal = 30.dp, vertical = 12.dp),
                 ) {
                     Text(
                         "Play Now",
-                        color = Color.White,
+                        color = GvColors.PlayText,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )

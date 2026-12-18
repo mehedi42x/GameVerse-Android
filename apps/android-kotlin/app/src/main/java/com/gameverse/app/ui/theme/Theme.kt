@@ -33,27 +33,32 @@ data class GvPalette(
     val accent: Color, val text: Color, val muted: Color,
     val chipText: Color, val navMuted: Color, val errorBg: Color,
     val errorText: Color, val outline: Color, val glow: Color,
+    val playStart: Color, val playEnd: Color, val playText: Color,
 )
 
 val GvDarkPalette = GvPalette(
-    bg = Color(0xFF0B0D12), bgNav = Color(0xF00B0D12),
-    card = Color(0xFF151821), card2 = Color(0xFF1C202B),
-    line = Color(0xFF262B38), primary = Color(0xFF7657FF),
-    primary2 = Color(0xFF9A83FF), accent = Color(0xFF35C8FF),
-    text = Color(0xFFFFFFFF), muted = Color(0xFF9298A5),
-    chipText = Color(0xFFD8DBE3), navMuted = Color(0xFF9298A5),
+    bg = Color(0xFF090B10), bgNav = Color(0xF20D1018),
+    card = Color(0xFF141824), card2 = Color(0xFF1D2333),
+    line = Color(0xFF2A3145), primary = Color(0xFF7C5CFF),
+    primary2 = Color(0xFF35C8FF), accent = Color(0xFF35C8FF),
+    text = Color(0xFFFFFFFF), muted = Color(0xFF9AA3B5),
+    chipText = Color(0xFFE2E6F0), navMuted = Color(0xFF9AA3B5),
     errorBg = Color(0xFF3A1D22), errorText = Color(0xFFF0B4BC),
-    outline = Color(0xFF343B4D), glow = Color(0xFF2A2160),
+    outline = Color(0xFF3D465E), glow = Color(0xFF2E2470),
+    playStart = Color(0xFF22E584), playEnd = Color(0xFF35C8FF),
+    playText = Color(0xFF04150C),
 )
 val GvLightPalette = GvPalette(
-    bg = Color(0xFFF4F5F7), bgNav = Color(0xF0FFFFFF),
-    card = Color(0xFFFFFFFF), card2 = Color(0xFFECEEF2),
-    line = Color(0xFFE2E5EB), primary = Color(0xFF5F42E6),
-    primary2 = Color(0xFF7657FF), accent = Color(0xFF0B7FA8),
-    text = Color(0xFF0B0D12), muted = Color(0xFF5C6270),
-    chipText = Color(0xFF3A3A41), navMuted = Color(0xFF8E8E97),
+    bg = Color(0xFFEFF1F6), bgNav = Color(0xF2FFFFFF),
+    card = Color(0xFFFFFFFF), card2 = Color(0xFFE6EAF3),
+    line = Color(0xFFD8DEEA), primary = Color(0xFF6547E8),
+    primary2 = Color(0xFF0B9FD8), accent = Color(0xFF0B7FA8),
+    text = Color(0xFF0B0D12), muted = Color(0xFF565E6E),
+    chipText = Color(0xFF2E3442), navMuted = Color(0xFF7C8496),
     errorBg = Color(0xFFFBE9EB), errorText = Color(0xFF9C2B3A),
-    outline = Color(0xFFB9B9C2), glow = Color(0xFFDCD8FF),
+    outline = Color(0xFFAEB8CC), glow = Color(0xFFD8D2FF),
+    playStart = Color(0xFF0DBE6E), playEnd = Color(0xFF0B9FD8),
+    playText = Color(0xFF04150C),
 )
 
 object GvColors {
@@ -84,7 +89,10 @@ object GvColors {
     val Glow get() = palette.glow
     val Accent2 get() = palette.accent
 
+    val PlayText get() = palette.playText
+    val PlayStart get() = palette.playStart
     val PrimaryGradient: Brush get() = Brush.horizontalGradient(listOf(palette.primary, palette.primary2))
+    val PlayGradient: Brush get() = Brush.horizontalGradient(listOf(palette.playStart, palette.playEnd))
     val CardGradient: Brush get() = Brush.linearGradient(listOf(palette.card2, palette.card))
     val WalletGradient: Brush get() = Brush.linearGradient(listOf(palette.primary, palette.primary2, palette.accent))
     val AvatarGradient: Brush get() = Brush.linearGradient(listOf(palette.primary2, palette.primary))
