@@ -199,12 +199,54 @@ void testSessionDrawListTexture() {
   check(session.poseBlend() >= 0 && session.poseBlend() <= 1,
         "pose blend in range");
 }
+void testCpuSkinAppend() {
+  // Synthetic 1-joint triangle: remote-player append path.
+  gv::render::CharacterMesh mesh;
+  mesh.ok = true;
+  mesh.joints = 1;
+  mesh.vertices = {
+      {{0, 0, 0}, {0, 1, 0}, {0, 0}, {0, 0, 0, 0}, {255, 0, 0, 0}},
+      {{1, 0, 0}, {0, 1, 0}, {1, 0}, {0, 0, 0, 0}, {255, 0, 0, 0}},
+      {{0, 1, 0}, {0, 1, 0}, {0, 1}, {0, 0, 0, 0}, {255, 0, 0, 0}},
+  };
+  mesh.indices = {0, 1, 2};
+  std::array<float, 16> identity{};
+  identity[0] = identity[5] = identity[10] = identity[15] = 1.f;
+  std::vector<std::array<float, 16>> bones = {identity};
+  std::vector<gv::render::SceneVertex> verts;
+  std::vector<std::uint32_t> indices;
+  check(gv::render::cpuSkinAppend(
+            mesh, bones, gv::render::characterModel({0, 0, 0}, 0.f),
+            verts, indices),
+        "cpuSkinAppend first copy");
+  check(gv::render::cpuSkinAppend(
+            mesh, bones, gv::render::characterModel({5, 0, -3}, 0.f),
+            verts, indices),
+        "cpuSkinAppend second copy");
+  check(verts.size() == 6 && indices.size() == 6,
+        "appended vertex/index counts");
+  check(indices[3] == 3 && indices[4] == 4 && indices[5] == 5,
+        "second copy indices offset by vertex base");
+  check(near(verts[3].pos[0], 5.f) && near(verts[3].pos[2], -3.f),
+        "second copy placed at its model position");
+  check(near(verts[5].pos[1], gv::render::kCharacterHeightM),
+        "appended copy keeps 1.7m character scale");
+  // Bad bone count fails without touching the outputs.
+  std::vector<std::array<float, 16>> noBones;
+  check(!gv::render::cpuSkinAppend(
+            mesh, noBones, gv::render::characterModel({0, 0, 0}, 0.f),
+            verts, indices),
+        "cpuSkinAppend rejects bad bones");
+  check(verts.size() == 6 && indices.size() == 6,
+        "failed append leaves outputs untouched");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
   testTextures();
   testSceneMesh();
   testSessionDrawListTexture();
+  testCpuSkinAppend();
   for (int i = 1; i < argc; i++) testCharacter(argv[i]);
   if (failures) {
     std::fprintf(stderr, "%d failures\n", failures);

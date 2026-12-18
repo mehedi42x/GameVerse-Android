@@ -79,9 +79,11 @@ import kotlin.random.Random
  * over HTTP (developer-chosen size), opens the room WebSocket
  * (OkHttp), wires the chat popup to it, sends binary movement at
  * 20 Hz from the native player pose, and decodes snapshots/pong.
- * Remote players are tracked from snapshots; rendering them in the
- * native scene still needs a native remote-player bridge, so the
- * status line reports the tracked count instead of faking avatars.
+ * Remote players from snapshots are pushed to the native scene
+ * (NativeRuntime.setRemotePlayers, stride-6 slot/x/y/z/yaw/state)
+ * and rendered as CPU-skinned copies of the protected character
+ * mesh posed by their replicated state; the native status line
+ * reports how many remote copies were drawn.
  *
  * Lifecycle: surfaceCreated/Destroyed attach/detach Vulkan;
  * onResume starts the frame loop + AAudio, onPause stops both;
@@ -351,6 +353,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             voiceTransport?.leave()
             voiceJoined = false
             NativeRuntime.voiceLeave()
+            NativeRuntime.setRemotePlayers(FloatArray(0))
             NativeRuntime.onDestroy()
         }
         roomScope.cancel()
@@ -814,6 +817,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                     roomMembers[member.userId] = member
                 }
                 remoteSnapshots.clear()
+                pushRemotePlayers()
                 lastSnapshotTick = -1L
                 roomStatus = "room: connected"
                 setChatStatus(roomStatusLine())
@@ -831,6 +835,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             is RoomEvent.MemberLeft -> {
                 val name = roomMembers.remove(event.userId)?.username
                 remoteSnapshots.remove(event.slot)
+                pushRemotePlayers()
                 if (name != null) appendChatLine("$name left", system = true)
                 setChatStatus(roomStatusLine())
             }
@@ -845,6 +850,10 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             is RoomEvent.Snapshot -> {
                 if (event.tick > lastSnapshotTick) {
                     lastSnapshotTick = event.tick
+                    // Snapshot is the authoritative player set:
+                    // rebuild so departed slots vanish even without
+                    // a MemberLeft, then push to the native scene.
+                    remoteSnapshots.clear()
                     for (player in event.players) {
                         if (player.slot == ownSlot) {
                             lastAckSeq = player.ackSeq
@@ -852,6 +861,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                             remoteSnapshots[player.slot] = player
                         }
                     }
+                    pushRemotePlayers()
                 }
             }
             is RoomEvent.Pong -> pingMs = event.rttMs
@@ -863,11 +873,15 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 )
             }
             is RoomEvent.Closed -> {
+                remoteSnapshots.clear()
+                pushRemotePlayers()
                 roomStatus = "room: disconnected"
                 setChatStatus("Disconnected from room. Reconnecting…")
                 scheduleRoomReconnect()
             }
             is RoomEvent.Failure -> {
+                remoteSnapshots.clear()
+                pushRemotePlayers()
                 roomStatus = "room: ${event.message}"
                 setChatStatus("${event.message}. Reconnecting…")
                 if (event.httpStatus != 401) scheduleRoomReconnect()
@@ -955,6 +969,26 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     }
 
     /** Movement state byte from engine controls (Capacitor parity). */
+    /**
+     * Push the tracked remote snapshot set to the native scene as
+     * stride-6 floats (slot, x, y, z, yaw, state). Empty set clears
+     * the native avatars. Own slot is never included.
+     */
+    private fun pushRemotePlayers() {
+        val packed =
+            FloatArray(remoteSnapshots.size * NativeRuntime.REMOTE_STRIDE)
+        var i = 0
+        for (player in remoteSnapshots.values.sortedBy { it.slot }) {
+            packed[i++] = player.slot.toFloat()
+            packed[i++] = player.x
+            packed[i++] = player.y
+            packed[i++] = player.z
+            packed[i++] = player.rot
+            packed[i++] = player.state.toFloat()
+        }
+        NativeRuntime.setRemotePlayers(packed)
+    }
+
     private fun movementState(): Int = when {
         buttons and NativeRuntime.BTN_SIT != 0 -> RoomProtocol.STATE_SIT
         buttons and NativeRuntime.BTN_LIE != 0 -> RoomProtocol.STATE_LIE
@@ -973,7 +1007,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             ""
         }
         val ping = pingMs?.let { " • ${it.toInt()}ms" } ?: ""
-        return "room: connected$slot • ${roomMembers.size} in room$ping"
+        return "room: connected$slot • ${roomMembers.size} in room" +
+            " • ${remoteSnapshots.size} remote$ping"
     }
 
     // ---- voice ----

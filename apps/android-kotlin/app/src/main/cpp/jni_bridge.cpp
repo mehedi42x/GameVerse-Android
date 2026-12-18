@@ -80,7 +80,33 @@ struct Host {
   gv::Vec3 mesh_center{1e9f, 0, 1e9f};
   double mesh_age = 1e9;
   std::vector<gv::render::SceneVertex> cpu_char_vertices;
+  // Remote players from room snapshots (Kotlin setRemotePlayers,
+  // stride 6 floats: slot, x, y, z, yaw, state). Replaced wholesale
+  // on every call; an empty array clears. Rendered each frame as
+  // CPU-skinned copies of the protected character mesh appended
+  // into remote_vertices/remote_indices (one draw). Guarded by
+  // `mutex`, like the rest of the host state.
+  struct RemotePlayer {
+    int slot = 0;
+    float x = 0, y = 0, z = 0, yaw = 0;
+    int state = 0;  // RoomProtocol STATE_*: 0 idle .. 5 lie
+  };
+  std::vector<RemotePlayer> remote_players;
+  std::vector<gv::render::SceneVertex> remote_vertices;
+  std::vector<std::uint32_t> remote_indices;
 };
+
+// Room movement state byte -> protected pose (RoomProtocol parity).
+gv::session::Pose remotePose(int state) {
+  switch (state) {
+    case 1: return gv::session::Pose::Walk;
+    case 2: return gv::session::Pose::Run;
+    case 3: return gv::session::Pose::Jump;
+    case 4: return gv::session::Pose::Sit;
+    case 5: return gv::session::Pose::Lie;
+    default: return gv::session::Pose::Idle;
+  }
+}
 
 // Rebuild the area-streamed textured scene mesh and hand it to the
 // renderer. Textures are procedural per declared name (cached by
@@ -212,6 +238,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeLaunchGame(
   h.package_path = path;
   h.entry_scene = scene;
   h.character = character;
+  h.remote_players.clear();  // new session: no stale room avatars
   if (path.empty()) {
     // Settings native-host test entry: no package, no session.
     h.session.stop();
@@ -346,6 +373,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeOnDestroy(JNIEnv*,
   Host& h = host();
   std::lock_guard<std::mutex> lock(h.mutex);
   h.voice.leave();
+  h.remote_players.clear();
   if (h.session.started() && h.kernel.saveEnabled()) writeSave(h);
   h.session.stop();
   h.renderer.clearSceneMesh();
@@ -502,6 +530,34 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
       }
     }
   }
+  // Remote players: CPU-skin one copy of the protected mesh per
+  // snapshot entry, appended into a single world-space draw. Pose
+  // comes from the replicated state byte; a per-slot phase offset
+  // keeps walk/run cycles from marching in sync.
+  h.remote_vertices.clear();
+  h.remote_indices.clear();
+  if (h.character_asset.ok && h.character_mesh.ok &&
+      !h.remote_players.empty()) {
+    int appended = 0;
+    for (const Host::RemotePlayer& remote : h.remote_players) {
+      gv::session::Pose pose = remotePose(remote.state);
+      std::vector<std::array<float, 16>> bones;
+      float phase = float(h.session.elapsed()) + remote.slot * 0.37f;
+      if (!h.character_asset.samplePose(pose, phase, pose, 1.f, bones))
+        continue;
+      gv::render::Mat4 model = gv::render::characterModel(
+          {remote.x, remote.y, remote.z}, remote.yaw);
+      if (gv::render::cpuSkinAppend(h.character_mesh, bones, model,
+                                    h.remote_vertices,
+                                    h.remote_indices))
+        appended++;
+    }
+    if (appended > 0) {
+      frame.remoteVertices = &h.remote_vertices;
+      frame.remoteIndices = &h.remote_indices;
+      frame.remoteCount = appended;
+    }
+  }
   int result = h.renderer.drawSceneFrame(frame);
   if (result == gv::host::VulkanRenderer::kDrawNotReady)
     result = h.renderer.drawFrame(dt_seconds, h.input);
@@ -650,10 +706,12 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSessionStatus(
   std::string status = h.session.statusLine();
   if (h.session.started()) {
     gv::session::DrawList dl = h.session.drawList();
-    char buf[160];
+    char buf[224];
     std::snprintf(buf, sizeof(buf),
-                  " | draw-list %zu/%zu boxes (area-streamed) | %s",
+                  " | draw-list %zu/%zu boxes (area-streamed) | "
+                  "remotes %zu | %s",
                   dl.boxes.size(), dl.totalBoxes,
+                  h.remote_players.size(),
                   h.character_asset_status.c_str());
     status += buf;
     status += " | " + h.kernel_status + " | " + h.save_status;
@@ -672,6 +730,55 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativePlayerPosition(JNIEnv* e
   char buf[160];
   std::snprintf(buf, sizeof(buf), "%.3f,%.3f,%.3f,%.4f", p.x, p.y, p.z, yaw);
   return newString(env, buf);
+}
+
+// Remote players from room snapshots, packed by Kotlin as stride-6
+// floats [slot, x, y, z, yaw, state] per player (state = RoomProtocol
+// STATE_* byte). Replaces the stored set wholesale; empty clears.
+// Malformed input (length not a multiple of 6) is dropped, entries
+// with non-finite pose or an out-of-range slot are skipped, and the
+// set is capped at the platform max lobby size (50).
+JNIEXPORT void JNICALL
+Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetRemotePlayers(
+    JNIEnv* env, jclass, jfloatArray packed) {
+  Host& h = host();
+  std::lock_guard<std::mutex> lock(h.mutex);
+  if (packed == nullptr) {
+    h.remote_players.clear();
+    return;
+  }
+  jsize len = env->GetArrayLength(packed);
+  if (len < 0 || len % 6 != 0) {
+    GV_LOGE("setRemotePlayers: length %d not a multiple of 6", int(len));
+    return;
+  }
+  std::vector<float> values;
+  values.resize(std::size_t(len));
+  if (len > 0)
+    env->GetFloatArrayRegion(packed, 0, len, values.data());
+  std::vector<Host::RemotePlayer> players;
+  for (jsize i = 0; i + 6 <= len && players.size() < 50; i += 6) {
+    Host::RemotePlayer player;
+    player.slot = int(values[std::size_t(i)]);
+    player.x = values[std::size_t(i) + 1];
+    player.y = values[std::size_t(i) + 2];
+    player.z = values[std::size_t(i) + 3];
+    player.yaw = values[std::size_t(i) + 4];
+    player.state = int(values[std::size_t(i) + 5]);
+    if (player.slot < 0 || player.slot > 255 ||
+        !std::isfinite(player.x) || !std::isfinite(player.y) ||
+        !std::isfinite(player.z) || !std::isfinite(player.yaw))
+      continue;
+    if (player.state < 0 || player.state > 5) player.state = 0;
+    bool replaced = false;
+    for (auto& existing : players)
+      if (existing.slot == player.slot) {
+        existing = player;
+        replaced = true;
+      }
+    if (!replaced) players.push_back(player);
+  }
+  h.remote_players = std::move(players);
 }
 
 // Declared HUD elements with host-resolved values, as a JSON array

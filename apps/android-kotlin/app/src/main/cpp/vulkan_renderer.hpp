@@ -71,6 +71,15 @@ class VulkanRenderer {
     // CPU-skinned vertices (world space) + indices; CPU path only.
     const std::vector<render::SceneVertex>* cpuCharVertices = nullptr;
     const std::vector<std::uint32_t>* cpuCharIndices = nullptr;
+    // Remote players: CPU-skinned copies of the protected mesh
+    // appended into one world-space vertex/index set by the host
+    // (room snapshots via jni_bridge), drawn with the character
+    // atlas through the textured scene pipeline alongside the
+    // local character (either skinning path). remoteCount is the
+    // number of copies appended, for the status line.
+    const std::vector<render::SceneVertex>* remoteVertices = nullptr;
+    const std::vector<std::uint32_t>* remoteIndices = nullptr;
+    int remoteCount = 0;
   };
 
   VulkanRenderer();

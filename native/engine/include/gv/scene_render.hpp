@@ -538,6 +538,24 @@ inline bool cpuSkin(const CharacterMesh& mesh,
   return true;
 }
 
+// Append one CPU-skinned character copy to existing world-space
+// vertices/indices (remote players: many copies of the protected
+// mesh in one draw). Indices are offset by the pre-append vertex
+// count. On failure both outputs are left untouched.
+inline bool cpuSkinAppend(const CharacterMesh& mesh,
+                          const std::vector<std::array<float, 16>>& bones,
+                          const Mat4& model,
+                          std::vector<SceneVertex>& outVertices,
+                          std::vector<std::uint32_t>& outIndices) {
+  std::vector<SceneVertex> skinned;
+  if (!cpuSkin(mesh, bones, model, skinned)) return false;
+  const std::uint32_t base = std::uint32_t(outVertices.size());
+  outVertices.insert(outVertices.end(), skinned.begin(), skinned.end());
+  outIndices.reserve(outIndices.size() + mesh.indices.size());
+  for (std::uint32_t index : mesh.indices) outIndices.push_back(base + index);
+  return true;
+}
+
 // Character world transform: .gvchar space is height ~1.0, feet at
 // y=0, facing +Z at yaw 0 (session facingYaw = atan2(wish.x,wish.z)).
 // Shipped character height is 1.7 m.

@@ -214,6 +214,23 @@ object NativeRuntime {
         return DoubleArray(4) { i -> parts.getOrNull(i)?.toDoubleOrNull() ?: 0.0 }
     }
 
+    /** Floats per remote player in [setRemotePlayers]: slot,x,y,z,yaw,state. */
+    const val REMOTE_STRIDE = 6
+
+    /**
+     * Remote players from room snapshots -> native scene. [packed]
+     * is stride-[REMOTE_STRIDE] floats per player:
+     * slot, x, y, z, yaw (facing, radians), state (RoomProtocol
+     * STATE_* byte: 0 idle, 1 move, 2 sprint, 3 airborne, 4 sit,
+     * 5 lie). Replaces the native set wholesale — pass an empty
+     * array to clear (room leave/disconnect). Native renders each
+     * entry as a CPU-skinned copy of the protected Boy/Girl mesh
+     * posed by state; the local player must not be included.
+     */
+    fun setRemotePlayers(packed: FloatArray) {
+        if (isLibraryLoaded) nativeSetRemotePlayers(packed)
+    }
+
     /** Game-declared context-action label, or "" when none declared. */
     fun contextLabel(): String = if (isLibraryLoaded) nativeContextLabel() else ""
 
@@ -361,6 +378,9 @@ object NativeRuntime {
 
     @JvmStatic
     private external fun nativePlayerPosition(): String
+
+    @JvmStatic
+    private external fun nativeSetRemotePlayers(packed: FloatArray)
 
     @JvmStatic
     private external fun nativeContextLabel(): String
