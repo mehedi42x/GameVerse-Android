@@ -501,7 +501,8 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
                                      float(h.session.animTime()),
                                      h.session.prevPose(),
                                      h.session.poseBlend(), bones,
-                                     h.session.speed())) {
+                                     h.session.speed(),
+                                     h.session.jumpAnim())) {
       frame.hasCharacter = true;
       frame.charYaw = h.session.facingYaw();
       gv::render::Mat4 model =
@@ -544,7 +545,11 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
       gv::session::Pose pose = remotePose(remote.state);
       std::vector<std::array<float, 16>> bones;
       float phase = float(h.session.animTime()) + remote.slot * 0.37f;
-      if (!h.character_asset.samplePose(pose, phase, pose, 1.f, bones))
+      gv::session::JumpAnim rj;
+      rj.airborne = pose == gv::session::Pose::Jump;
+      rj.airTime = 0.3f; rj.vy = 0.f;  // apex tuck for remote jump
+      if (!h.character_asset.samplePose(pose, phase, pose, 1.f, bones,
+                                        -1.f, rj))
         continue;
       gv::render::Mat4 model = gv::render::characterModel(
           {remote.x, remote.y, remote.z}, remote.yaw);

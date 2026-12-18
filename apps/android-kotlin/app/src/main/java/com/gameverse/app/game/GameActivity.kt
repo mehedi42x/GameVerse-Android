@@ -702,15 +702,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             addView(titles, LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             val exit = iconButton("hud/exit.png", "Exit") { finish() }
-            exit.background = android.graphics.drawable.StateListDrawable().apply {
-                fun shape(fill: Int, stroke: Int, w: Int) = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(w), stroke)
-                }
-                addState(intArrayOf(android.R.attr.state_pressed),
-                    shape(Color.argb(0x66, 0xFF, 0x4D, 0x5E), Color.rgb(0xFF, 0x4D, 0x5E), 2))
-                addState(intArrayOf(),
-                    shape(Color.argb(0x2E, 0xFF, 0x4D, 0x5E), Color.argb(0x66, 0xFF, 0x4D, 0x5E), 1))
-            }
+            exit.background = null
             addView(exit, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
         addView(headRow)
@@ -1451,20 +1443,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         } catch (e: Exception) { }
     }
 
-    /** Top HUD buttons (chat/mic/speaker/settings): dark glass
-     *  circle, accent ring, press glow only - no scale. */
-    private fun topIconBackground(): android.graphics.drawable.StateListDrawable {
-        fun shape(fill: Int, stroke: Int, width: Int) = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(fill); setStroke(dp(width), stroke)
-        }
-        return android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed),
-                shape(Color.argb(0xCC,0x2E,0x24,0x70), Color.rgb(0x35,0xC8,0xFF), 3))
-            addState(intArrayOf(),
-                shape(Color.argb(0x99,0x0B,0x0D,0x12), Color.argb(0x88,0x9A,0xA3,0xB5), 1))
-        }
-    }
+    // Top HUD icons (chat/mic/speaker/settings): full transparent,
+    // no background, no round circle - icon glyph only.
 
     // ---- Custom HUD: drag/resize persist (Capacitor Edit buttons) ----
     private fun hudPrefs() = getSharedPreferences("gv_hud", Context.MODE_PRIVATE)
@@ -1557,7 +1537,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             ImageButton(this).apply {
                 setImageBitmap(bitmap)
                 scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-                background = topIconBackground()
+                background = null
                 stateListAnimator = null
                 contentDescription = label
                 setPadding(dp(7), dp(7), dp(7), dp(7))
