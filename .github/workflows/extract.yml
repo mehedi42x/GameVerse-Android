@@ -1,0 +1,20 @@
+name: Extract archive
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/gv-extract
+          unzip -q -o archive.zip -d /tmp/gv-extract
+          rsync -a --delete --exclude .git --exclude archive.zip --exclude .github/workflows/extract.yml /tmp/gv-extract/ ./
+          rm -rf apps/android
+          rm -f archive.zip .github/workflows/extract.yml
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m "Final ecosystem update: Kotlin-only app, HUD icons, renderer, detekt/ktlint clean" || true
+          git push
