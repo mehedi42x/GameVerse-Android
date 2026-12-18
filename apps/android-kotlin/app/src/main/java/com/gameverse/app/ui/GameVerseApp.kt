@@ -145,8 +145,8 @@ fun GameVerseApp(state: AppState) {
                         .fillMaxWidth()
                         .shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xF5140B38))
-                        .border(1.5.dp, Color(0xA6A855F7), RoundedCornerShape(20.dp))
+                        .background(GvColors.BgNav)
+                        .border(1.5.dp, GvColors.Violet, RoundedCornerShape(20.dp))
                         .padding(horizontal = 18.dp, vertical = 15.dp),
                 ) {
                     Row(
@@ -174,7 +174,7 @@ fun GameVerseApp(state: AppState) {
                             .height(10.dp)
                             .clip(RoundedCornerShape(99.dp)),
                         color = GvColors.Pink,
-                        trackColor = Color(0xFF2A1A5E),
+                        trackColor = GvColors.Card2,
                     )
                 }
             }
@@ -187,7 +187,7 @@ fun GameVerseApp(state: AppState) {
                     .padding(bottom = 92.dp, start = 16.dp, end = 16.dp),
             ) { data ->
                 Snackbar(
-                    containerColor = Color(0xF5140B38),
+                    containerColor = GvColors.BgNav,
                     contentColor = GvColors.Text,
                     shape = RoundedCornerShape(16.dp),
                 ) {
@@ -294,7 +294,7 @@ private fun SplashScreen() {
         )
         Text(
             text = "YOUR WORLD. YOUR GAMES.",
-            color = Color(0xFFC4B5FD),
+            color = GvColors.Accent2,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 3.sp,
@@ -327,14 +327,14 @@ private fun WelcomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AssetImage(
-            path = "welcome.webp",
+            path = "brand/logo.png",
             contentDescription = "GameVerse Boy and Girl characters",
             modifier = Modifier
                 .fillMaxWidth()
                 .height(380.dp)
                 .shadow(26.dp, RoundedCornerShape(30.dp), spotColor = GvColors.Purple)
                 .clip(RoundedCornerShape(30.dp))
-                .border(1.5.dp, Color(0x8CA855F7), RoundedCornerShape(30.dp)),
+                .border(1.5.dp, GvColors.Violet, RoundedCornerShape(30.dp)),
             contentScale = ContentScale.Crop,
         )
         Spacer(Modifier.height(22.dp))
@@ -365,7 +365,7 @@ private fun WelcomeScreen(
         GvOutlineButton("Login", onLogin)
         Text(
             text = "Play as guest",
-            color = Color(0xFFC4B5FD),
+            color = GvColors.Accent2,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier

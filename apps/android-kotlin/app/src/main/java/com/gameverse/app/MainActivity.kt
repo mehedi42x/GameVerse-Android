@@ -19,6 +19,7 @@ import com.gameverse.app.nativebridge.NativeRuntime
 import com.gameverse.app.ui.AppState
 import com.gameverse.app.ui.GameVerseApp
 import com.gameverse.app.ui.theme.GameVerseTheme
+import com.gameverse.app.ui.theme.GvThemeMode
 
 /**
  * Portrait app shell; gameplay opens landscape in GameActivity
@@ -83,7 +84,7 @@ class MainActivity : ComponentActivity() {
         }
         state.start(deepLinkGameId(intent))
         setContent {
-            GameVerseTheme {
+            GameVerseTheme(mode = if (state.settings.darkMode) GvThemeMode.DARK else GvThemeMode.LIGHT) {
                 GameVerseApp(state)
             }
         }

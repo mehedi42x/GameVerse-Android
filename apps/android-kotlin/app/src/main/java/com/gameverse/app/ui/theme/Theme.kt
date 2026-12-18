@@ -5,7 +5,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -15,52 +19,76 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Exact design tokens from the shipping Capacitor app
- * (apps/android/www/index.html :root), so the native shell is the
- * same product visually, not a generic Material theme.
+ * GameVerse brand theme: graphite / silver monochrome.
+ * Dark = light-black + dark grey surfaces. Light = light grey +
+ * white surfaces. No colourful accents; silver is the brand accent.
+ * Legacy token names (Purple/Violet/...) map onto graphite/silver so
+ * every screen follows the palette without per-screen edits.
  */
-object GvColors {
-    val Bg = Color(0xFF0B0620)
-    val BgNav = Color(0xF00D0726)
-    val Card = Color(0xFF171038)
-    val Card2 = Color(0xFF1E1450)
-    val Line = Color(0xFF33256E)
-    val Purple = Color(0xFF7C3AED)
-    val Violet = Color(0xFFA855F7)
-    val Magenta = Color(0xFFC026D3)
-    val Pink = Color(0xFFE879F9)
-    val Text = Color(0xFFF4F1FF)
-    val Muted = Color(0xFFA99FD6)
-    val ChipText = Color(0xFFD6CCFF)
-    val NavMuted = Color(0xFF8F83C4)
-    val Gold = Color(0xFFFBBF24)
-    val Sky = Color(0xFF38BDF8)
-    val ErrorBg = Color(0xFF4A1030)
-    val ErrorText = Color(0xFFFFB3C8)
-    val Outline = Color(0xFF5B3EA8)
+enum class GvThemeMode { LIGHT, DARK }
 
-    val PrimaryGradient = Brush.horizontalGradient(listOf(Purple, Violet))
-    val CardGradient = Brush.linearGradient(listOf(Card2, Card))
-    val WalletGradient = Brush.linearGradient(listOf(Color(0xFF6D28D9), Violet, Magenta))
-    val AvatarGradient = Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEC4899), Purple))
-}
-
-private val GameVerseColors = darkColorScheme(
-    primary = GvColors.Purple,
-    onPrimary = Color.White,
-    secondary = GvColors.Violet,
-    onSecondary = Color.White,
-    tertiary = GvColors.Gold,
-    background = GvColors.Bg,
-    onBackground = GvColors.Text,
-    surface = GvColors.Card,
-    onSurface = GvColors.Text,
-    surfaceVariant = GvColors.Card2,
-    onSurfaceVariant = GvColors.Muted,
-    outline = GvColors.Line,
-    error = GvColors.ErrorText,
-    onError = GvColors.ErrorBg,
+data class GvPalette(
+    val bg: Color, val bgNav: Color, val card: Color, val card2: Color,
+    val line: Color, val primary: Color, val primary2: Color,
+    val accent: Color, val text: Color, val muted: Color,
+    val chipText: Color, val navMuted: Color, val errorBg: Color,
+    val errorText: Color, val outline: Color, val glow: Color,
 )
+
+val GvDarkPalette = GvPalette(
+    bg = Color(0xFF121214), bgNav = Color(0xF01A1A1D),
+    card = Color(0xFF1C1C1F), card2 = Color(0xFF26262A),
+    line = Color(0xFF34343A), primary = Color(0xFF3A3A41),
+    primary2 = Color(0xFF55555F), accent = Color(0xFFC9C9D1),
+    text = Color(0xFFF2F2F4), muted = Color(0xFFA7A7B0),
+    chipText = Color(0xFFD8D8DE), navMuted = Color(0xFF8E8E97),
+    errorBg = Color(0xFF3A1D22), errorText = Color(0xFFF0B4BC),
+    outline = Color(0xFF4A4A52), glow = Color(0xFF2E2E34),
+)
+val GvLightPalette = GvPalette(
+    bg = Color(0xFFF2F2F4), bgNav = Color(0xF0FFFFFF),
+    card = Color(0xFFFFFFFF), card2 = Color(0xFFE9E9ED),
+    line = Color(0xFFD6D6DD), primary = Color(0xFF1C1C1F),
+    primary2 = Color(0xFF3A3A41), accent = Color(0xFF55555F),
+    text = Color(0xFF17171A), muted = Color(0xFF6B6B74),
+    chipText = Color(0xFF3A3A41), navMuted = Color(0xFF8E8E97),
+    errorBg = Color(0xFFFBE9EB), errorText = Color(0xFF9C2B3A),
+    outline = Color(0xFFB9B9C2), glow = Color(0xFFE2E2E8),
+)
+
+object GvColors {
+    var mode by mutableStateOf(GvThemeMode.DARK)
+        private set
+    val palette: GvPalette get() = if (mode == GvThemeMode.DARK) GvDarkPalette else GvLightPalette
+    val isDark: Boolean get() = mode == GvThemeMode.DARK
+    fun applyMode(m: GvThemeMode) { mode = m }
+
+    val Bg get() = palette.bg
+    val BgNav get() = palette.bgNav
+    val Card get() = palette.card
+    val Card2 get() = palette.card2
+    val Line get() = palette.line
+    val Purple get() = palette.primary
+    val Violet get() = palette.primary2
+    val Magenta get() = palette.accent
+    val Pink get() = palette.accent
+    val Text get() = palette.text
+    val Muted get() = palette.muted
+    val ChipText get() = palette.chipText
+    val NavMuted get() = palette.navMuted
+    val Gold get() = palette.accent
+    val Sky get() = palette.accent
+    val ErrorBg get() = palette.errorBg
+    val ErrorText get() = palette.errorText
+    val Outline get() = palette.outline
+    val Glow get() = palette.glow
+    val Accent2 get() = palette.accent
+
+    val PrimaryGradient: Brush get() = Brush.horizontalGradient(listOf(palette.primary, palette.primary2))
+    val CardGradient: Brush get() = Brush.linearGradient(listOf(palette.card2, palette.card))
+    val WalletGradient: Brush get() = Brush.linearGradient(listOf(palette.primary, palette.primary2, palette.accent))
+    val AvatarGradient: Brush get() = Brush.linearGradient(listOf(palette.primary2, palette.primary))
+}
 
 private val GameVerseTypography = Typography(
     headlineLarge = TextStyle(
@@ -106,12 +134,23 @@ private val GameVerseShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp),
 )
 
+
 @Composable
-fun GameVerseTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = GameVerseColors,
-        typography = GameVerseTypography,
-        shapes = GameVerseShapes,
-        content = content,
+fun GameVerseTheme(mode: GvThemeMode = GvColors.mode, content: @Composable () -> Unit) {
+    GvColors.applyMode(mode)
+    val p = GvColors.palette
+    val scheme = if (mode == GvThemeMode.DARK) darkColorScheme(
+        primary = p.primary2, onPrimary = Color.White, secondary = p.accent,
+        onSecondary = Color(0xFF17171A), tertiary = p.accent,
+        background = p.bg, onBackground = p.text, surface = p.card,
+        onSurface = p.text, surfaceVariant = p.card2, onSurfaceVariant = p.muted,
+        outline = p.line, error = p.errorText, onError = p.errorBg,
+    ) else lightColorScheme(
+        primary = p.primary, onPrimary = Color.White, secondary = p.accent,
+        onSecondary = Color.White, tertiary = p.accent,
+        background = p.bg, onBackground = p.text, surface = p.card,
+        onSurface = p.text, surfaceVariant = p.card2, onSurfaceVariant = p.muted,
+        outline = p.line, error = p.errorText, onError = p.errorBg,
     )
+    MaterialTheme(colorScheme = scheme, typography = GameVerseTypography, shapes = GameVerseShapes, content = content)
 }

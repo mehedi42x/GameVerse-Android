@@ -24,6 +24,7 @@ data class AppSettings(
     val invertCamera: Boolean = false,
     val showOnlineStatus: Boolean = true,
     val resolutionPercent: Int = 100, // 50..100
+    val darkMode: Boolean = true, // brand theme: dark (light-black) / light (light grey)
 )
 
 interface SettingsStore {
@@ -51,6 +52,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         invertCamera = prefs.getBoolean("invert_camera", false),
         showOnlineStatus = prefs.getBoolean("online_status", true),
         resolutionPercent = prefs.getInt("resolution_percent", 100).coerceIn(50, 100),
+        darkMode = prefs.getBoolean("dark_mode", true),
     )
 
     override fun save(settings: AppSettings) {
@@ -68,6 +70,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
             .putBoolean("invert_camera", settings.invertCamera)
             .putBoolean("online_status", settings.showOnlineStatus)
             .putInt("resolution_percent", settings.resolutionPercent.coerceIn(50, 100))
+            .putBoolean("dark_mode", settings.darkMode)
             .apply()
     }
 

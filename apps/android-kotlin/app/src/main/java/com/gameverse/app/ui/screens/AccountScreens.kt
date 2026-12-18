@@ -201,7 +201,7 @@ fun TransactionsScreen(state: AppState) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     AssetImage(
-                        path = "gv-coin.webp",
+                        path = "brand/icons/coin.png",
                         contentDescription = null,
                         modifier = Modifier.size(56.dp),
                     )
@@ -289,9 +289,9 @@ fun TransactionsScreen(state: AppState) {
                         Text(
                             text = if (tx.amount >= 0) "+${tx.amount}" else "${tx.amount}",
                             color = if (tx.amount >= 0) {
-                                Color(0xFF4ADE80)
+                                GvColors.Accent2
                             } else {
-                                Color(0xFFF87171)
+                                GvColors.ErrorText
                             },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,

@@ -490,7 +490,7 @@ fun GamesScreen(state: AppState) {
                         .clip(RoundedCornerShape(99.dp)),
                 ) {
                     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                        drawRect(color = androidx.compose.ui.graphics.Color(0xFF2A1A5E))
+                        drawRect(color = GvColors.Card2)
                         drawRect(
                             brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
                                 listOf(GvColors.Purple, GvColors.Pink),

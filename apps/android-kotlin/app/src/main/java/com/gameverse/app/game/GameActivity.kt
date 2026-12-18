@@ -185,7 +185,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             camDY += dy
         }
         statusView = TextView(this).apply {
-            setTextColor(Color.rgb(0xF2, 0xF4, 0xFF))
+            setTextColor(Color.rgb(0xF2, 0xF2, 0xF4))
             textSize = 11f
             typeface = Typeface.MONOSPACE
             background = pillBackground()
@@ -207,13 +207,13 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             if (NativeRuntime.contextLabel().isEmpty()) View.GONE else View.VISIBLE
         bindHoldButton(contextButton, NativeRuntime.BTN_CONTEXT)
         fpsView = TextView(this).apply {
-            setTextColor(Color.rgb(0xF2,0xF4,0xFF)); textSize=13f
+            setTextColor(Color.rgb(0xF2,0xF2,0xF4)); textSize=13f
             background=pillBackground(); setPadding(dp(10),dp(6),dp(10),dp(6))
             text="-- FPS"; visibility=if(settings.showFps) View.VISIBLE else View.GONE
         }
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(0x0B, 0x10, 0x20))
+            setBackgroundColor(Color.rgb(0x12, 0x12, 0x14))
             addView(surfaceView, matchParent())
             addView(hudLayer, matchParent())
             // Status (top-center, small): honest native state.
@@ -501,7 +501,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 else -> label
             }
             val chip = TextView(this).apply {
-                setTextColor(Color.rgb(0xF2, 0xF4, 0xFF))
+                setTextColor(Color.rgb(0xF2, 0xF2, 0xF4))
                 textSize = 13f
                 background = pillBackground()
                 setPadding(dp(10), dp(5), dp(10), dp(5))
@@ -552,8 +552,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         )
         chatInput = EditText(this@GameActivity).apply {
             hint = "Message…"
-            setTextColor(Color.rgb(0xF2, 0xF4, 0xFF))
-            setHintTextColor(Color.rgb(0x8A, 0x94, 0xB8))
+            setTextColor(Color.rgb(0xF2, 0xF2, 0xF4))
+            setHintTextColor(Color.rgb(0xA7, 0xA7, 0xB0))
             textSize = 14f
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEND
@@ -620,9 +620,9 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             textSize = 13f
             setTextColor(
                 if (system) {
-                    Color.rgb(0x8A, 0x94, 0xB8)
+                    Color.rgb(0xA7, 0xA7, 0xB0)
                 } else {
-                    Color.rgb(0xF2, 0xF4, 0xFF)
+                    Color.rgb(0xF2, 0xF2, 0xF4)
                 },
             )
             if (system) setTypeface(typeface, Typeface.ITALIC)
@@ -710,14 +710,14 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     private fun panelTitle(text: String): TextView = TextView(this).apply {
         this.text = text
-        setTextColor(Color.rgb(0xF2, 0xF4, 0xFF))
+        setTextColor(Color.rgb(0xF2, 0xF2, 0xF4))
         textSize = 16f
         setPadding(0, 0, 0, dp(8))
     }
 
     private fun panelText(text: String): TextView = TextView(this).apply {
         this.text = text
-        setTextColor(Color.rgb(0xB9, 0xC2, 0xE0))
+        setTextColor(Color.rgb(0xC9, 0xC9, 0xD1))
         textSize = 13f
         setPadding(0, 0, 0, dp(10))
     }
@@ -1226,7 +1226,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private fun overlayButton(label: String, onClick: (View) -> Unit): Button =
         Button(this).apply {
             text = label
-            setTextColor(Color.rgb(0xF2, 0xF4, 0xFF))
+            setTextColor(Color.rgb(0xF2, 0xF2, 0xF4))
             textSize = 15f
             background = pillBackground()
             stateListAnimator = null
@@ -1257,7 +1257,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
         return android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed),
-                shape(Color.argb(0x33,0x38,0xBD,0xF8), Color.rgb(0xBA,0xE6,0xFD), 3))
+                shape(Color.argb(0x33,0xC9,0xC9,0xD1), Color.rgb(0xE8,0xE8,0xEC), 3))
             addState(intArrayOf(),
                 shape(Color.TRANSPARENT, Color.TRANSPARENT, 0))
         }
@@ -1388,8 +1388,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private fun pillBackground(): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(14).toFloat()
-        setColor(Color.argb(0xB8, 0x16, 0x1D, 0x33))
-        setStroke(dp(1), Color.rgb(0x7C, 0x5C, 0xFF))
+        setColor(Color.argb(0xB8, 0x1C, 0x1C, 0x1F))
+        setStroke(dp(1), Color.rgb(0xC9, 0xC9, 0xD1))
     }
 
     private fun dp(value: Int): Int =
@@ -1471,7 +1471,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                     android.graphics.RectF(cx-radius, cy-radius, cx+radius, cy+radius), paint)
             }
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb(0xCC, 0x7C, 0x5C, 0xFF)
+            paint.color = Color.argb(0xCC, 0xC9, 0xC9, 0xD1)
             canvas.drawCircle(
                 cx + knobX * radius * 0.62f,
                 cy - knobY * radius * 0.62f,

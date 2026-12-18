@@ -84,14 +84,14 @@ fun GvBackground(content: @Composable () -> Unit) {
             .background(GvColors.Bg)
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF3B1470), Color.Transparent),
+                    colors = listOf(GvColors.Glow, Color.Transparent),
                     center = androidx.compose.ui.geometry.Offset(900f, -120f),
                     radius = 900f,
                 ),
             )
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF2A0F5E), Color.Transparent),
+                    colors = listOf(GvColors.Glow, Color.Transparent),
                     center = androidx.compose.ui.geometry.Offset(-120f, 700f),
                     radius = 760f,
                 ),
@@ -139,13 +139,8 @@ fun AssetImage(
 /** Generated 3D icon from assets/icons, transparent, drop-shadowed. */
 @Composable
 fun GvIcon(name: String, size: Dp = 22.dp, modifier: Modifier = Modifier) {
-    val ext = if (name == "back" || name == "leave" || name == "sit" || name == "lie") {
-        "webp"
-    } else {
-        "png"
-    }
     AssetImage(
-        path = "icons/$name.$ext",
+        path = "brand/icons/$name.png",
         contentDescription = null,
         modifier = modifier.size(size),
         contentScale = ContentScale.Fit,
@@ -202,13 +197,13 @@ fun RemoteImage(
 @Composable
 fun LogoImage(size: Dp = 150.dp, corner: Dp = 38.dp, modifier: Modifier = Modifier) {
     AssetImage(
-        path = "logo.webp",
+        path = "brand/logo.png",
         contentDescription = "GameVerse logo",
         modifier = modifier
             .size(size)
             .shadow(28.dp, RoundedCornerShape(corner), ambientColor = GvColors.Violet, spotColor = GvColors.Magenta)
             .clip(RoundedCornerShape(corner))
-            .border(1.5.dp, Color(0x8CC4B5FD), RoundedCornerShape(corner)),
+            .border(1.5.dp, GvColors.Outline, RoundedCornerShape(corner)),
     )
 }
 
@@ -233,7 +228,7 @@ fun GvButton(
             .clip(RoundedCornerShape(999.dp))
             .background(
                 if (enabled) GvColors.PrimaryGradient
-                else Brush.horizontalGradient(listOf(Color(0xFF4C2A8A), Color(0xFF5B3EA8))),
+                else Brush.horizontalGradient(listOf(GvColors.Purple, GvColors.Outline)),
             )
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 30.dp, vertical = 16.dp),
@@ -262,7 +257,7 @@ fun GvOutlineButton(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0x99171038))
+            .background(GvColors.Card)
             .border(1.5.dp, GvColors.Outline, RoundedCornerShape(999.dp))
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 30.dp, vertical = 16.dp),
@@ -285,7 +280,7 @@ fun GvSmallButton(text: String, onClick: () -> Unit, outline: Boolean = false) {
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(
-                if (outline) Brush.horizontalGradient(listOf(Color(0x99171038), Color(0x99171038)))
+                if (outline) Brush.horizontalGradient(listOf(GvColors.Card, GvColors.Card))
                 else GvColors.PrimaryGradient,
             )
             .then(
@@ -307,7 +302,7 @@ fun GvIconButton(icon: String, description: String, onClick: () -> Unit) {
         modifier = Modifier
             .size(42.dp)
             .clip(CircleShape)
-            .background(Color(0xB31E1450))
+            .background(GvColors.Card2)
             .border(1.5.dp, GvColors.Line, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
@@ -371,13 +366,13 @@ fun GvTopBar(
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 AssetImage(
-                    path = "logo.webp",
+                    path = "brand/logo.png",
                     contentDescription = null,
                     modifier = Modifier
                         .size(38.dp)
                         .shadow(10.dp, RoundedCornerShape(12.dp), spotColor = GvColors.Violet)
                         .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0x80C4B5FD), RoundedCornerShape(12.dp)),
+                        .border(1.dp, GvColors.Outline, RoundedCornerShape(12.dp)),
                 )
                 Text(
                     text = "GAMEVERSE",
@@ -399,20 +394,20 @@ fun GvBalancePill(balance: Long, onClick: () -> Unit) {
         modifier = Modifier
             .shadow(12.dp, RoundedCornerShape(999.dp), spotColor = GvColors.Purple)
             .clip(RoundedCornerShape(999.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF2A1060), Color(0xFF3B1470))))
-            .border(1.5.dp, Color(0xFF6D28D9), RoundedCornerShape(999.dp))
+            .background(Brush.horizontalGradient(listOf(GvColors.Card2, GvColors.Glow)))
+            .border(1.5.dp, GvColors.Purple, RoundedCornerShape(999.dp))
             .clickable { onClick() }
             .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         AssetImage(
-            path = "gv-coin.webp",
+            path = "brand/icons/coin.png",
             contentDescription = "GV Coin",
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .border(1.5.dp, Color(0xBFFDE047), CircleShape),
+                .border(1.5.dp, GvColors.Accent2, CircleShape),
         )
         Text(
             text = "$balance GV",
@@ -456,10 +451,10 @@ fun GvSearchField(
 
 @Composable
 fun gvFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
-    focusedContainerColor = Color(0xD9171038),
-    unfocusedContainerColor = Color(0xD9171038),
+    focusedTextColor = GvColors.Text,
+    unfocusedTextColor = GvColors.Text,
+    focusedContainerColor = GvColors.Card,
+    unfocusedContainerColor = GvColors.Card,
     focusedBorderColor = GvColors.Violet,
     unfocusedBorderColor = GvColors.Line,
     cursorColor = GvColors.Violet,
@@ -628,12 +623,12 @@ fun LoadingRow() {
 
 /** Deterministic card gradient + icon, same hash as the Capacitor app. */
 private val cardGradients = listOf(
-    listOf(Color(0xFF38BDF8), Color(0xFF7C3AED)),
-    listOf(Color(0xFFF59E0B), Color(0xFFEF4444)),
-    listOf(Color(0xFF22C55E), Color(0xFF0EA5E9)),
-    listOf(Color(0xFFEC4899), Color(0xFF7C3AED)),
-    listOf(Color(0xFFA3E635), Color(0xFF059669)),
-    listOf(Color(0xFFF97316), Color(0xFFDB2777)),
+    listOf(GvColors.Accent2, GvColors.Purple),
+    listOf(GvColors.Accent2, GvColors.ErrorText),
+    listOf(GvColors.Accent2, GvColors.Accent2),
+    listOf(GvColors.Accent2, GvColors.Purple),
+    listOf(GvColors.Accent2, GvColors.Accent2),
+    listOf(GvColors.Accent2, GvColors.Accent2),
 )
 private val cardIcons = listOf(
     "controller", "compass", "trophy", "home", "friends", "profile", "store", "bag",
@@ -686,11 +681,11 @@ fun GameHeroArt(game: Game, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         val fallbackArt: @Composable () -> Unit = {
-            AssetImage("welcome.webp", game.title, Modifier.fillMaxSize())
+            AssetImage("brand/logo.png", game.title, Modifier.fillMaxSize())
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x330B0620)),
+                    .background(GvColors.Card),
                 contentAlignment = Alignment.Center,
             ) {
                 GvIcon(gameIcon(game), size = 74.dp)
@@ -757,21 +752,21 @@ fun GameHero(game: Game?, onPlay: () -> Unit) {
             .clip(RoundedCornerShape(24.dp))
             .background(
                 if (game != null) gameGradient(game)
-                else Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF2563EB), GvColors.Purple)),
+                else Brush.linearGradient(listOf(GvColors.Accent2, GvColors.Accent2, GvColors.Purple)),
             )
             .border(1.5.dp, GvColors.Line, RoundedCornerShape(24.dp)),
     ) {
         if (game != null) {
             GameHeroArt(game, Modifier.fillMaxSize())
         } else {
-            AssetImage("welcome.webp", null, Modifier.fillMaxSize())
+            AssetImage("brand/logo.png", null, Modifier.fillMaxSize())
         }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0x140B0620), Color(0xE00B0620)),
+                        listOf(GvColors.Card, GvColors.Bg),
                         startY = 120f,
                     ),
                 ),
@@ -795,7 +790,7 @@ fun GameHero(game: Game?, onPlay: () -> Unit) {
                 } else {
                     "Developers deploy games from the website."
                 },
-                color = Color(0xFFE0E7FF),
+                color = GvColors.Text,
                 fontSize = 12.5.sp,
             )
             if (game != null) {
@@ -900,7 +895,7 @@ fun GvRow(
                     .size(46.dp)
                     .clip(RoundedCornerShape(15.dp))
                     .background(
-                        Brush.linearGradient(listOf(Color(0xFF3B1470), Color(0xFF5B21B6))),
+                        Brush.linearGradient(listOf(GvColors.Glow, GvColors.Purple)),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -933,7 +928,7 @@ fun GvSwitch(checked: Boolean, enabled: Boolean = true, onCheckedChange: (Boolea
             checkedThumbColor = Color.White,
             checkedTrackColor = GvColors.Violet,
             checkedBorderColor = Color.Transparent,
-            uncheckedThumbColor = Color(0xFFCFC6F5),
+            uncheckedThumbColor = GvColors.ChipText,
             uncheckedTrackColor = GvColors.Line,
             uncheckedBorderColor = Color.Transparent,
         ),
@@ -959,7 +954,7 @@ fun CharacterCard(
                 },
             )
             .clip(RoundedCornerShape(22.dp))
-            .background(if (selected) Color(0xFF2A1660) else GvColors.Card)
+            .background(if (selected) GvColors.Card2 else GvColors.Card)
             .border(
                 2.5.dp,
                 if (selected) GvColors.Violet else GvColors.Line,
@@ -976,7 +971,7 @@ fun CharacterCard(
                 .fillMaxWidth()
                 .height(196.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .border(1.5.dp, Color(0x73C4B5FD), RoundedCornerShape(16.dp)),
+                .border(1.5.dp, GvColors.Line, RoundedCornerShape(16.dp)),
         )
         Text(
             text = label,
@@ -1022,10 +1017,10 @@ fun SplashRing() {
                     width = 4.dp,
                     brush = Brush.sweepGradient(
                         listOf(
-                            Color(0x387C3AED),
+                            GvColors.Line,
                             GvColors.Pink,
                             GvColors.Violet,
-                            Color(0x387C3AED),
+                            GvColors.Line,
                         ),
                     ),
                     shape = CircleShape,
@@ -1059,7 +1054,7 @@ fun SplashLoadBar() {
             .padding(horizontal = 30.dp)
             .height(6.dp)
             .clip(RoundedCornerShape(99.dp))
-            .background(Color(0xFF2A1A5E)),
+            .background(GvColors.Card2),
     ) {
         BoxWithConstraintsFill(offset)
     }

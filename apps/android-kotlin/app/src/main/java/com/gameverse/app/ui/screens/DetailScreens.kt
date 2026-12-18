@@ -109,7 +109,7 @@ fun AuthScreen(
             } else {
                 "YOUR WORLD. YOUR GAMES."
             },
-            color = Color(0xFFC4B5FD),
+            color = GvColors.Accent2,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 3.sp,
@@ -163,7 +163,7 @@ fun AuthScreen(
         if (registerMode) {
             Text(
                 text = "Already have an account? Log in",
-                color = Color(0xFFC4B5FD),
+                color = GvColors.Accent2,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
@@ -174,7 +174,7 @@ fun AuthScreen(
             GvOutlineButton("Create account", onClick = { registerMode = true })
             Text(
                 text = "Play as guest",
-                color = Color(0xFFC4B5FD),
+                color = GvColors.Accent2,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
@@ -220,7 +220,7 @@ fun GameDetailsScreen(state: AppState, game: Game) {
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color(0x140B0620), Color(0x660B0620)),
+                                    listOf(GvColors.Card, GvColors.Card),
                                 ),
                             ),
                     )
@@ -258,7 +258,7 @@ fun GameDetailsScreen(state: AppState, game: Game) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xBF1E1450))
+                        .background(GvColors.Card2)
                         .border(1.5.dp, GvColors.Line, RoundedCornerShape(999.dp))
                         .clickable { showRating = !showRating }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -355,7 +355,7 @@ fun GameDetailsScreen(state: AppState, game: Game) {
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x99171038))
+                            .background(GvColors.Card)
                             .border(1.5.dp, GvColors.Outline, RoundedCornerShape(999.dp))
                             .clickable { state.navigate(Destination.FRIENDS) }
                             .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -413,7 +413,7 @@ fun GameDetailsScreen(state: AppState, game: Game) {
                             index == 0 -> GameHeroArt(game, Modifier.fillMaxSize())
                             index == 1 ->
                                 AssetImage(
-                                    "welcome.webp",
+                                    "brand/logo.png",
                                     "${game.title} screenshot",
                                     Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop,
@@ -447,7 +447,7 @@ private fun RoundAction(text: String, active: Boolean, onClick: () -> Unit) {
                 },
             )
             .clip(CircleShape)
-            .background(Color(0xBF1E1450))
+            .background(GvColors.Card2)
             .border(
                 1.5.dp,
                 if (active) GvColors.Gold else GvColors.Line,
@@ -476,7 +476,7 @@ private val settingEntries = listOf(
     SettingEntry("security", "settings", "Security / MFA", "Two-factor authentication"),
     SettingEntry("privacy", "settings", "Privacy", "Online Status, Permissions"),
     SettingEntry("notifications", "chat", "Notifications", "Notification Preferences"),
-    SettingEntry("appearance", "controller", "Appearance", "Dark Theme, Language"),
+    SettingEntry("appearance", "controller", "Appearance", "Light / Dark mode"),
     SettingEntry("help", "chat", "Help & Support", "Get help and report issue"),
     SettingEntry("about", "trophy", "About GameVerse", "App Version 1.0.0"),
 )
@@ -502,7 +502,7 @@ fun SettingsScreen(state: AppState) {
                             onClick = { openKey = if (openKey == entry.key) null else entry.key },
                         )
                         if (index < settingEntries.lastIndex) {
-                            HorizontalDivider(color = Color(0x734A3496))
+                            HorizontalDivider(color = GvColors.Line)
                         }
                     }
                 }
@@ -553,7 +553,7 @@ fun SettingsScreen(state: AppState) {
                                 }
                             },
                         )
-                        HorizontalDivider(color = Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         GvRow(
                             icon = null,
                             title = "Proximity voice",
@@ -564,7 +564,7 @@ fun SettingsScreen(state: AppState) {
                                 }
                             },
                         )
-                        HorizontalDivider(color = Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         GvRow(
                             icon = null,
                             title = "Smooth camera follow",
@@ -591,7 +591,7 @@ fun SettingsScreen(state: AppState) {
                                 "Alerts appear in the in-app list instead.",
                             trailing = { GvSwitch(false, enabled = false) {} },
                         )
-                        HorizontalDivider(color = Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         GvRow(
                             icon = null,
                             title = "Offers & events",
@@ -610,11 +610,15 @@ fun SettingsScreen(state: AppState) {
                     Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                         GvRow(
                             icon = null,
-                            title = "Dark theme",
-                            subtitle = "GameVerse purple dark theme",
-                            trailing = { GvSwitch(true, enabled = false) {} },
+                            title = "Dark mode",
+                            subtitle = if (settings.darkMode) "Dark grey / light black" else "Light grey",
+                            trailing = {
+                                GvSwitch(settings.darkMode) {
+                                    state.updateSettings(settings.copy(darkMode = it))
+                                }
+                            },
                         )
-                        HorizontalDivider(color = Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         Column(modifier = Modifier.padding(vertical = 12.dp)) {
                             Text(
                                 "Graphics quality",
@@ -656,7 +660,7 @@ fun SettingsScreen(state: AppState) {
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = GvColors.Violet,
-                                    inactiveTrackColor = Color(0xFF2A1A5E),
+                                    inactiveTrackColor = GvColors.Card2,
                                 ),
                             )
                             GvRow(
@@ -669,7 +673,7 @@ fun SettingsScreen(state: AppState) {
                                     }
                                 },
                             )
-                            HorizontalDivider(color = Color(0x734A3496))
+                            HorizontalDivider(color = GvColors.Line)
                             GvRow(
                                 icon = null,
                                 title = "Sound effects",
@@ -682,7 +686,7 @@ fun SettingsScreen(state: AppState) {
                                     }
                                 },
                             )
-                            HorizontalDivider(color = Color(0x734A3496))
+                            HorizontalDivider(color = GvColors.Line)
                             Text(
                                 "Camera sensitivity: ${settings.cameraSensitivityPercent}%",
                                 color = GvColors.Text, fontSize = 15.5.sp,
@@ -699,7 +703,7 @@ fun SettingsScreen(state: AppState) {
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = GvColors.Violet,
-                                    inactiveTrackColor = Color(0xFF2A1A5E)),
+                                    inactiveTrackColor = GvColors.Card2),
                             )
                             Text(
                                 "Volume: ${settings.volumePercent}%",
@@ -715,18 +719,18 @@ fun SettingsScreen(state: AppState) {
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = GvColors.Violet,
-                                    inactiveTrackColor = Color(0xFF2A1A5E)),
+                                    inactiveTrackColor = GvColors.Card2),
                             )
                             GvRow(icon = null, title = "Camera follow",
                                 subtitle = "Camera gradually follows movement",
                                 trailing = { GvSwitch(settings.smoothCameraFollow) {
                                     state.updateSettings(settings.copy(smoothCameraFollow = it)) } })
-                            HorizontalDivider(color = Color(0x734A3496))
+                            HorizontalDivider(color = GvColors.Line)
                             GvRow(icon = null, title = "Invert camera",
                                 subtitle = "Reverse camera drag direction",
                                 trailing = { GvSwitch(settings.invertCamera) {
                                     state.updateSettings(settings.copy(invertCamera = it)) } })
-                            HorizontalDivider(color = Color(0x734A3496))
+                            HorizontalDivider(color = GvColors.Line)
                             GvRow(icon = null, title = "Show FPS",
                                 subtitle = "FPS counter beside settings in game",
                                 trailing = { GvSwitch(settings.showFps) {

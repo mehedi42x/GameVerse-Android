@@ -231,7 +231,7 @@ fun FriendsScreen(state: AppState) {
                                             else -> "Offline"
                                         },
                                         color = if (entry.online) {
-                                            androidx.compose.ui.graphics.Color(0xFF4ADE80)
+                                            GvColors.Accent2
                                         } else {
                                             GvColors.Muted
                                         },
@@ -371,7 +371,7 @@ fun ProfileScreen(state: AppState) {
                             subtitle = "${state.installedGames.size} installed game(s)",
                             onClick = { state.openInventory() },
                         )
-                        HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         GvRow(
                             icon = "chat",
                             title = "Notifications",
@@ -382,7 +382,7 @@ fun ProfileScreen(state: AppState) {
                             },
                             onClick = { state.openNotifications() },
                         )
-                        HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -392,7 +392,7 @@ fun ProfileScreen(state: AppState) {
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             AssetImage(
-                                path = "gv-coin.webp",
+                                path = "brand/icons/coin.png",
                                 contentDescription = null,
                                 modifier = Modifier
                                     .size(46.dp)
@@ -413,21 +413,21 @@ fun ProfileScreen(state: AppState) {
                             }
                             Text("›", color = GvColors.Muted, fontSize = 20.sp)
                         }
-                        HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         GvRow(
                             icon = "coin",
                             title = "Transaction History",
                             subtitle = "GV Coin ledger",
                             onClick = { state.openTransactions() },
                         )
-                        HorizontalDivider(color = androidx.compose.ui.graphics.Color(0x734A3496))
+                        HorizontalDivider(color = GvColors.Line)
                         GvRow(
                             icon = "settings",
                             title = "Settings",
                             onClick = { state.openSettings() },
                         )
                         HorizontalDivider(
-                            color = androidx.compose.ui.graphics.Color(0x734A3496),
+                            color = GvColors.Line,
                         )
                         GvRow(
                             icon = "controller",
