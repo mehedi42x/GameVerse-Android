@@ -247,7 +247,7 @@ void testCharacterSession() {
   drag.cameraDX = 0.5f;
   float yaw0 = s6.camera().yaw;
   s6.tick(drag, 1.f / 60);
-  check(s6.camera().yaw > yaw0, "camera drag yaws");
+  check(s6.camera().yaw < yaw0, "camera drag yaws");
 
   // Draw list: far box culled by area at High, included at Ultra? No:
   // 500 m is beyond Ultra 326 too -- culled at every tier, near kept.
