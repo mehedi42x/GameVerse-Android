@@ -23,8 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gameverse.app.core.AppConfig
 import com.gameverse.app.data.model.Game
-import com.gameverse.app.data.settings.GraphicsQuality
 import com.gameverse.app.nativebridge.NativeRuntime
 import com.gameverse.app.ui.AppState
 import com.gameverse.app.ui.Destination
@@ -56,7 +53,6 @@ import com.gameverse.app.ui.components.GameHeroArt
 import com.gameverse.app.ui.components.GameThumb
 import com.gameverse.app.ui.components.GvButton
 import com.gameverse.app.ui.components.GvCard
-import com.gameverse.app.ui.components.GvChip
 import com.gameverse.app.ui.components.GvIcon
 import com.gameverse.app.ui.components.GvIconButton
 import com.gameverse.app.ui.components.GvOutlineButton
@@ -564,19 +560,6 @@ fun SettingsScreen(state: AppState) {
                                 }
                             },
                         )
-                        HorizontalDivider(color = GvColors.Line)
-                        GvRow(
-                            icon = null,
-                            title = "Smooth camera follow",
-                            subtitle = "Camera gradually follows movement",
-                            trailing = {
-                                GvSwitch(settings.smoothCameraFollow) {
-                                    state.updateSettings(
-                                        settings.copy(smoothCameraFollow = it),
-                                    )
-                                }
-                            },
-                        )
                     }
                 }
                 "notifications" -> GvCard(
@@ -607,6 +590,8 @@ fun SettingsScreen(state: AppState) {
                     }
                 }
                 "appearance" -> GvCard(modifier = Modifier.padding(top = 14.dp), padding = 0.dp) {
+                    // App appearance ONLY: theme. Game settings (sensitivity,
+                    // zoom, graphics, FPS, custom HUD) live in-game only.
                     Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                         GvRow(
                             icon = null,
@@ -618,124 +603,6 @@ fun SettingsScreen(state: AppState) {
                                 }
                             },
                         )
-                        HorizontalDivider(color = GvColors.Line)
-                        Column(modifier = Modifier.padding(vertical = 12.dp)) {
-                            Text(
-                                "Graphics quality",
-                                color = GvColors.Text,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                GraphicsQuality.entries.forEach { quality ->
-                                    GvChip(
-                                        text = quality.name.lowercase()
-                                            .replaceFirstChar { it.uppercase() },
-                                        selected = settings.graphicsQuality == quality,
-                                        onClick = {
-                                            state.updateSettings(
-                                                settings.copy(graphicsQuality = quality),
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(16.dp))
-                            Text(
-                                "Camera distance: ${settings.cameraDistancePercent}%",
-                                color = GvColors.Text,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Slider(
-                                value = settings.cameraDistancePercent.toFloat(),
-                                onValueChange = {
-                                    state.updateSettings(
-                                        settings.copy(cameraDistancePercent = it.toInt()),
-                                    )
-                                },
-                                valueRange = 33f..133f,
-                                steps = 99,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = GvColors.Violet,
-                                    inactiveTrackColor = GvColors.Card2,
-                                ),
-                            )
-                            GvRow(
-                                icon = null,
-                                title = "Music",
-                                subtitle = "Background music in games",
-                                trailing = {
-                                    GvSwitch(settings.musicEnabled) {
-                                        state.updateSettings(settings.copy(musicEnabled = it))
-                                    }
-                                },
-                            )
-                            HorizontalDivider(color = GvColors.Line)
-                            GvRow(
-                                icon = null,
-                                title = "Sound effects",
-                                subtitle = "Game sound effects",
-                                trailing = {
-                                    GvSwitch(settings.soundEffectsEnabled) {
-                                        state.updateSettings(
-                                            settings.copy(soundEffectsEnabled = it),
-                                        )
-                                    }
-                                },
-                            )
-                            HorizontalDivider(color = GvColors.Line)
-                            Text(
-                                "Camera sensitivity: ${settings.cameraSensitivityPercent}%",
-                                color = GvColors.Text, fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(top = 12.dp),
-                            )
-                            Slider(
-                                value = settings.cameraSensitivityPercent.toFloat(),
-                                onValueChange = {
-                                    state.updateSettings(settings.copy(
-                                        cameraSensitivityPercent = (it / 5).toInt() * 5))
-                                },
-                                valueRange = 20f..300f, steps = 55,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = GvColors.Violet,
-                                    inactiveTrackColor = GvColors.Card2),
-                            )
-                            Text(
-                                "Volume: ${settings.volumePercent}%",
-                                color = GvColors.Text, fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Slider(
-                                value = settings.volumePercent.toFloat(),
-                                onValueChange = {
-                                    state.updateSettings(settings.copy(volumePercent = it.toInt()))
-                                },
-                                valueRange = 0f..100f, steps = 19,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = GvColors.Violet,
-                                    inactiveTrackColor = GvColors.Card2),
-                            )
-                            GvRow(icon = null, title = "Camera follow",
-                                subtitle = "Camera gradually follows movement",
-                                trailing = { GvSwitch(settings.smoothCameraFollow) {
-                                    state.updateSettings(settings.copy(smoothCameraFollow = it)) } })
-                            HorizontalDivider(color = GvColors.Line)
-                            GvRow(icon = null, title = "Invert camera",
-                                subtitle = "Reverse camera drag direction",
-                                trailing = { GvSwitch(settings.invertCamera) {
-                                    state.updateSettings(settings.copy(invertCamera = it)) } })
-                            HorizontalDivider(color = GvColors.Line)
-                            GvRow(icon = null, title = "Show FPS",
-                                subtitle = "FPS counter beside settings in game",
-                                trailing = { GvSwitch(settings.showFps) {
-                                    state.updateSettings(settings.copy(showFps = it)) } })
-                        }
                     }
                 }
                 "help" -> GvCard(modifier = Modifier.padding(top = 14.dp)) {

@@ -190,7 +190,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             typeface = Typeface.MONOSPACE
             background = pillBackground()
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            text = "Starting native host…"
+            text = ""; visibility = View.GONE
         }
         hudLayer = FrameLayout(this)
         chatPanel = buildChatPanel()
@@ -216,15 +216,6 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             setBackgroundColor(Color.rgb(0x12, 0x12, 0x14))
             addView(surfaceView, matchParent())
             addView(hudLayer, matchParent())
-            // Status (top-center, small): honest native state.
-            addView(
-                statusView,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-                ).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) },
-            )
             // Chat top-left; mic + speaker beside it.
             addView(
                 iconButton("hud/chat.png", "Chat") { togglePanel(chatPanel) },
@@ -446,20 +437,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         tickRoom(nowMs)
         if (nowMs - lastStatusMs > 400) {
             lastStatusMs = nowMs
-            statusView.text = buildString {
-                append(title)
-                append(" • ")
-                append(NativeRuntime.sessionStatus())
-                append('\n')
-                append(NativeRuntime.rendererStatus())
-                append(" • ")
-                append(NativeRuntime.voiceStatus())
-                append('\n')
-                append(roomStatusLine())
-                if (settings.showFps) append(" • $fpsValue FPS")
             fpsView.visibility=if(settings.showFps) View.VISIBLE else View.GONE
             if(settings.showFps) fpsView.text="$fpsValue FPS"
-            }
             refreshDeclaredHud()
             val label = NativeRuntime.contextLabel()
             contextButton.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
