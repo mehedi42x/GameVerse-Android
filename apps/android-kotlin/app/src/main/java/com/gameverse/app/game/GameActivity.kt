@@ -96,6 +96,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private lateinit var surfaceView: GameSurfaceView
     private lateinit var statusView: TextView
     private lateinit var hudLayer: FrameLayout
+    private var lastHudSignature: String = ""
     private lateinit var chatPanel: LinearLayout
     private lateinit var errorPanel: LinearLayout
     private lateinit var errorText: TextView
@@ -464,6 +465,11 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         } catch (e: Exception) {
             JSONArray()
         }
+        // Rebuild only when declared set/values change, so extra
+        // buttons stay touchable between refresh ticks.
+        val signature = elements.toString()
+        if (signature == lastHudSignature) return
+        lastHudSignature = signature
         hudLayer.removeAllViews()
         // Stack same-anchor elements vertically.
         val perAnchor = mutableMapOf<String, Int>()
@@ -482,6 +488,40 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 }
                 "counter", "chip" -> "$label ${value.toInt()}"
                 else -> label
+            }
+            if (kind == "button") {
+                val btn = TextView(this).apply {
+                    setTextColor(Color.WHITE); textSize = 14f
+                    background = pillBackground()
+                    setPadding(dp(16), dp(10), dp(16), dp(10))
+                    this.text = label.ifEmpty { el.optString("id") }
+                    isClickable = true
+                    setOnTouchListener { v, e ->
+                        if (e.action == android.view.MotionEvent.ACTION_DOWN) {
+                            v.alpha = 0.7f
+                            NativeRuntime.pressHudButton(el.optString("id"))
+                        } else if (e.action == android.view.MotionEvent.ACTION_UP ||
+                            e.action == android.view.MotionEvent.ACTION_CANCEL) v.alpha = 1f
+                        true
+                    }
+                }
+                val btnIndex = perAnchor.getOrDefault(anchor, 0)
+                perAnchor[anchor] = btnIndex + 1
+                val gravity = when (anchor) {
+                    "top-left" -> Gravity.TOP or Gravity.START
+                    "top-right" -> Gravity.TOP or Gravity.END
+                    "bottom-left" -> Gravity.BOTTOM or Gravity.START
+                    "bottom-center" -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    "center" -> Gravity.CENTER
+                    else -> Gravity.BOTTOM or Gravity.END
+                }
+                val top = if (gravity and Gravity.TOP != 0) dp(64 + btnIndex * 52) else dp(12)
+                val bottom = if (gravity and Gravity.BOTTOM != 0) dp(170 + btnIndex * 52) else dp(12)
+                hudLayer.addView(btn, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, gravity,
+                ).apply { setMargins(dp(12), top, dp(12), bottom) })
+                continue
             }
             val chip = TextView(this).apply {
                 setTextColor(Color.rgb(0xF2, 0xF2, 0xF4))

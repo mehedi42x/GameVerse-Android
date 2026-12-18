@@ -203,6 +203,9 @@ object NativeRuntime {
      */
     fun hudJson(): String = if (isLibraryLoaded) nativeHudJson() else "[]"
 
+    /** Extra developer-declared HUD button press (default buttons never use this). */
+    fun pressHudButton(id: String) { if (isLibraryLoaded) nativePressHudButton(id) }
+
     fun playerPosition(): Triple<Double, Double, Double> {
         val pose = playerPose()
         return Triple(pose[0], pose[1], pose[2])
@@ -377,6 +380,7 @@ object NativeRuntime {
 
     @JvmStatic
     private external fun nativeHudJson(): String
+    private external fun nativePressHudButton(id: String)
 
     @JvmStatic
     private external fun nativePlayerPosition(): String

@@ -506,7 +506,8 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
       frame.hasCharacter = true;
       frame.charYaw = h.session.facingYaw();
       gv::render::Mat4 model =
-          gv::render::characterModel(pos, frame.charYaw);
+          gv::render::characterModel(pos, frame.charYaw,
+                                     h.session.characterScale());
       frame.charMvp = gv::render::multiply(frame.viewProj, model);
       float dist = std::hypot(pos.x - cam.x, pos.z - cam.z);
       frame.charFog = frame.fogDistance > 0
@@ -807,15 +808,29 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeHudJson(JNIEnv* env,
       char buf[512];
       std::snprintf(buf, sizeof(buf),
                     "{\"id\":\"%s\",\"kind\":\"%s\",\"label\":\"%s\","
-                    "\"anchor\":\"%s\",\"value\":%.3f,\"max\":%.3f}",
+                    "\"anchor\":\"%s\",\"value\":%.3f,\"max\":%.3f," "\"action\":\"%s\",\"icon\":\"%s\"}",
                     el.id.c_str(), el.kind.c_str(), el.label.c_str(),
                     el.anchor.c_str(), h.session.hudValue(el, vars),
-                    h.session.hudMax(el, vars));
+                    h.session.hudMax(el, vars), el.action.c_str(),
+                    el.icon.c_str());
       out += buf;
     }
   }
   out += "]";
   return newString(env, out);
+}
+
+JNIEXPORT void JNICALL
+Java_com_gameverse_app_nativebridge_NativeRuntime_nativePressHudButton(
+    JNIEnv* env, jclass, jstring id) {
+  if (id == nullptr) return;
+  const char* chars = env->GetStringUTFChars(id, nullptr);
+  if (chars == nullptr) return;
+  std::string value(chars);
+  env->ReleaseStringUTFChars(id, chars);
+  Host& h = host();
+  std::lock_guard<std::mutex> lock(h.mutex);
+  if (h.session.started()) h.session.pressHudButton(value);
 }
 
 // Declared context-action label (game-declared icon/label rule), or
