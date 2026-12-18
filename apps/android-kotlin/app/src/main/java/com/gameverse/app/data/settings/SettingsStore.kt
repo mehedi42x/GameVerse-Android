@@ -20,7 +20,7 @@ data class AppSettings(
     // Restored Capacitor gameSettings (same defaults/ranges):
     val cameraSensitivityPercent: Int = 100, // 20..300 step 5
     val volumePercent: Int = 80, // 0..100
-    val showFps: Boolean = false,
+    val showFps: Boolean = true,
     val invertCamera: Boolean = false,
     val showOnlineStatus: Boolean = true,
     val resolutionPercent: Int = 100, // 50..100
@@ -48,7 +48,7 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         notificationsEnabled = prefs.getBoolean("notifications", true),
         cameraSensitivityPercent = prefs.getInt("sens_percent", 100).coerceIn(20, 300),
         volumePercent = prefs.getInt("volume_percent", 80).coerceIn(0, 100),
-        showFps = prefs.getBoolean("show_fps", false),
+        showFps = prefs.getBoolean("show_fps", true),
         invertCamera = prefs.getBoolean("invert_camera", false),
         showOnlineStatus = prefs.getBoolean("online_status", true),
         resolutionPercent = prefs.getInt("resolution_percent", 100).coerceIn(50, 100),

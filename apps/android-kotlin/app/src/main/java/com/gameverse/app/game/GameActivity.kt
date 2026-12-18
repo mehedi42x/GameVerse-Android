@@ -100,7 +100,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private lateinit var chatPanel: LinearLayout
     private lateinit var errorPanel: LinearLayout
     private lateinit var errorText: TextView
-    private lateinit var settingsPanel: LinearLayout
+    private lateinit var settingsPanel: View
     private lateinit var contextButton: Button
     private lateinit var fpsView: TextView
     private val hudButtons = LinkedHashMap<String, View>()
@@ -217,7 +217,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         // FPS: plain number only - no background, no round/pill
         // (owner order 2026-12-18). Shadow keeps it readable.
         fpsView = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize=14f
+            setTextColor(Color.WHITE); textSize=17f
             typeface = Typeface.DEFAULT_BOLD
             setShadowLayer(6f, 0f, 2f, Color.BLACK)
             background = null; setPadding(0, 0, 0, 0)
@@ -250,7 +250,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 },
                 corner(Gravity.TOP or Gravity.END, 12, 12),
             )
-            addView(fpsView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP or Gravity.END).apply{setMargins(dp(12),dp(24),dp(72),dp(12))})
+            addView(fpsView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP or Gravity.END).apply{setMargins(dp(12),dp(64),dp(16),dp(12))})
             // Joystick bottom-left (floating, left half).
             addView(
                 JoystickView(this@GameActivity) { x, y ->
@@ -301,7 +301,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             )
             addView(
                 settingsPanel,
-                FrameLayout.LayoutParams(dp(320), FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams(dp(320), dp(360),
                     Gravity.TOP or Gravity.END)
                     .apply { setMargins(dp(12), dp(68), dp(12), dp(12)) },
             )
@@ -676,7 +676,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     // graphics, FPS show, custom HUD (owner order 2026-12-18).
     // Premium brand panel: Deep Black/Charcoal, Electric Purple,
     // Neon Blue, Neutral Gray (GameVerse-Brand tokens).
-    private fun buildSettingsPanel(): LinearLayout = panel().apply {
+    private fun buildSettingsPanel(): View {
+        val inner = panel().apply {
         visibility = View.GONE
         elevation = dp(18).toFloat()
         background = GradientDrawable(
@@ -876,7 +877,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
         fpsToggle.setOnClickListener {
             settings = settings.copy(showFps = !settings.showFps)
-            saveAndApplySettings(); refreshFps()
+            saveAndApplySettings(); refreshFps(); fpsView.visibility = if (settings.showFps) View.VISIBLE else View.GONE; if (settings.showFps) fpsView.text = "$fpsValue"
         }
         refreshFps()
         addView(card().apply {
@@ -917,6 +918,44 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 })
             })
         })
+        // Restored options (owner 2026-12-18: too many removed).
+        slider("Resolution", 50, 100, { settings.resolutionPercent }) {
+            settings = settings.copy(resolutionPercent = it); applyResolution()
+        }
+        slider("Volume", 0, 100, { settings.volumePercent }) {
+            settings = settings.copy(volumePercent = it)
+        }
+        fun toggleRow(label: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+            val t = TextView(this@GameActivity).apply {
+                textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER; setPadding(dp(14), dp(6), dp(14), dp(6)); isClickable = true
+            }
+            fun refresh() {
+                val on = get(); t.text = if (on) "ON" else "OFF"
+                t.setTextColor(if (on) Color.WHITE else Color.rgb(0x92, 0x98, 0xA5))
+                t.background = if (on) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.rgb(0x76, 0x57, 0xFF), Color.rgb(0x35, 0xC8, 0xFF))).apply { cornerRadius = dp(999).toFloat() }
+                else GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(999).toFloat()
+                    setColor(Color.argb(0x55, 0x0B, 0x0D, 0x12)); setStroke(dp(1), Color.rgb(0x2A, 0x31, 0x45)) }
+            }
+            t.setOnClickListener { set(!get()); saveAndApplySettings(); refresh() }
+            refresh()
+            addView(card().apply { addView(LinearLayout(this@GameActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(optionLabel(label), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(t)
+            }) })
+        }
+        toggleRow("Camera follow", { settings.smoothCameraFollow }) { settings = settings.copy(smoothCameraFollow = it) }
+        toggleRow("Invert camera", { settings.invertCamera }) { settings = settings.copy(invertCamera = it) }
+        toggleRow("Sound", { settings.soundEffectsEnabled }) { settings = settings.copy(soundEffectsEnabled = it) }
+        toggleRow("Music", { settings.musicEnabled }) { settings = settings.copy(musicEnabled = it) }
+        toggleRow("Voice mic", { settings.voiceEnabled }) { settings = settings.copy(voiceEnabled = it) }
+        }
+        return android.widget.ScrollView(this).apply {
+            visibility = View.GONE; isFillViewport = false
+            addView(inner)
+        }
     }
 
     private fun togglePanel(panel: View) {

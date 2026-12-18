@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -115,9 +116,15 @@ void rebuildSceneMesh(Host& h) {
   gv::session::DrawList dl = h.session.drawList();
   gv::render::SceneMesh mesh =
       gv::render::buildSceneMesh(gv::render::renderBoxes(dl));
+  static std::map<std::string, gv::render::TextureImage> tex_cache;
   std::vector<gv::render::TextureImage> textures;
-  for (const auto& batch : mesh.batches)
-    textures.push_back(gv::render::proceduralTexture(batch.textureKey));
+  for (const auto& batch : mesh.batches) {
+    auto it = tex_cache.find(batch.textureKey);
+    if (it == tex_cache.end())
+      it = tex_cache.emplace(batch.textureKey,
+          gv::render::proceduralTexture(batch.textureKey)).first;
+    textures.push_back(it->second);
+  }
   h.renderer.setSceneMesh(std::move(mesh), std::move(textures));
   h.mesh_center = h.session.playerPos();
   h.mesh_age = 0;
@@ -476,7 +483,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
   gv::Vec3 pos = h.session.playerPos();
   float moved = std::hypot(pos.x - h.mesh_center.x,
                            pos.z - h.mesh_center.z);
-  if (moved > 16.f || h.mesh_age > 2.0) rebuildSceneMesh(h);
+  if (moved > 48.f) rebuildSceneMesh(h);  // no periodic rebuild: full mesh+GPU re-upload every 2s was the lag spike
 
   gv::host::VulkanRenderer::SceneFrame frame;
   float aspect = h.renderer.aspectRatio();
