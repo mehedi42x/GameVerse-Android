@@ -20,6 +20,12 @@ struct SceneObject {
   bool hasColor = false;
   float rotY = 0;
   bool solid = true;
+  // Declared design fields (opaque to app logic, used by renderer
+  // to reproduce the package's declared look: store paint etc.)
+  Color paint{255,255,255,255}, accent{255,255,255,255}, color2{255,255,255,255};
+  bool hasPaint=false, hasAccent=false, hasColor2=false;
+  std::string sign;
+  std::vector<Color> goods;
 };
 struct LoadedScene {
   std::string name;
@@ -213,6 +219,17 @@ class SceneLoader {
           float rot;
           if (topNum(o, "rotY", rot))
             so.rotY = bounds::clampFinite(rot, -3600.f, 3600.f, 0.f);
+          if (topString(o, "paint", hex, 16)) so.hasPaint = parseHexColor(hex, so.paint);
+          if (topString(o, "accent", hex, 16)) so.hasAccent = parseHexColor(hex, so.accent);
+          if (topString(o, "color2", hex, 16)) so.hasColor2 = parseHexColor(hex, so.color2);
+          topString(o, "sign", so.sign, 48);
+          { size_t g = topField(o, "goods");
+            if (g != std::string_view::npos) {
+              size_t e = o.find(']', g);
+              std::string_view arr = o.substr(g, (e==std::string_view::npos?o.size():e)-g);
+              for (size_t i=0;i+7<=arr.size() && so.goods.size()<8;i++)
+                if (arr[i]=='#') { Color c; if (parseHexColor(std::string(arr.substr(i,7)), c)) so.goods.push_back(c); }
+            } }
           bool solid = true;
           if (topBool(o, "solid", solid)) so.solid = solid;
           out.push_back(std::move(so));
