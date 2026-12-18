@@ -808,11 +808,11 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeHudJson(JNIEnv* env,
       char buf[512];
       std::snprintf(buf, sizeof(buf),
                     "{\"id\":\"%s\",\"kind\":\"%s\",\"label\":\"%s\","
-                    "\"anchor\":\"%s\",\"value\":%.3f,\"max\":%.3f," "\"action\":\"%s\",\"icon\":\"%s\"}",
+                    "\"anchor\":\"%s\",\"value\":%.3f,\"max\":%.3f," "\"action\":\"%s\",\"icon\":\"%s\",\"key\":\"%s\"}",
                     el.id.c_str(), el.kind.c_str(), el.label.c_str(),
                     el.anchor.c_str(), h.session.hudValue(el, vars),
                     h.session.hudMax(el, vars), el.action.c_str(),
-                    el.icon.c_str());
+                    el.icon.c_str(), el.key.c_str());
       out += buf;
     }
   }

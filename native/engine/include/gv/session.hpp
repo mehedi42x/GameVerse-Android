@@ -164,11 +164,13 @@ inline PackageScene loadPackageScene(std::span<const std::uint8_t> bytes,
 // ------------------------------------------------------------------
 struct HudElement {
   std::string id, kind, label, anchor, valuePath, maxPath, action, icon;
+  std::string key;  // desktop key for kind=button (e.g. "F"); mobile shows touch button
   double valueConst = 0, maxConst = 0;
   bool valueIsConst = false, maxIsConst = false;
 };
 struct InputActionDecl {
   std::string id, control, trigger, label;
+  std::string key;  // optional desktop key binding (same package)
 };
 struct RuntimeDecl {
   bool present = false;
@@ -347,6 +349,7 @@ inline RuntimeDecl parseRuntimeDecl(std::string_view sceneJson) {
     detail::jsonStr(o, "label", el.label, 128);
     detail::jsonStr(o, "action", el.action, 64);
     detail::jsonStr(o, "icon", el.icon, 64);
+    detail::jsonStr(o, "key", el.key, 16);
     if (!detail::jsonStr(o, "anchor", el.anchor, 24) ||
         !detail::oneOf(el.anchor, {"top-left", "top-center", "top-right",
                                    "bottom-left", "bottom-center",
@@ -384,6 +387,7 @@ inline RuntimeDecl parseRuntimeDecl(std::string_view sceneJson) {
         !detail::oneOf(a.trigger, {"pressed", "held", "released", "axis"}))
       a.trigger = "pressed";
     detail::jsonStr(o, "label", a.label, 64);
+    detail::jsonStr(o, "key", a.key, 16);
     d.inputActions.push_back(std::move(a));
   }
 
@@ -429,7 +433,53 @@ struct ControlState {
   float cameraDX = 0, cameraDY = 0;    // drag delta this frame (normalised)
   bool jump = false, run = false, sit = false, lie = false;
   bool context = false;
+  bool sprint = false;  // held sprint (desktop Shift / gamepad stick-click)
 };
+
+// ------------------------------------------------------------------
+// Platform input abstraction (Roblox-style): ONE game package, the
+// host picks the control surface. Mobile = fixed touch buttons +
+// joystick. Desktop = keyboard/mouse, NO touch buttons (developer
+// extra buttons fire from their declared "key" instead). Gamepad =
+// sticks/buttons, no touch buttons. Default engine controls are
+// protected on every platform; developers only ADD extra buttons.
+// ------------------------------------------------------------------
+enum class InputPlatform { Touch, KeyboardMouse, Gamepad };
+struct PlatformInputProfile {
+  InputPlatform platform;
+  bool showTouchControls;    // joystick + fixed default buttons
+  bool showExtraTouchButtons;
+  bool useKeyboardMouse;
+  bool useGamepad;
+};
+constexpr PlatformInputProfile profileFor(InputPlatform p) {
+  switch (p) {
+    case InputPlatform::Touch: return {p, true, true, false, false};
+    case InputPlatform::KeyboardMouse: return {p, false, false, true, false};
+    case InputPlatform::Gamepad: return {p, false, false, false, true};
+  }
+  return {InputPlatform::Touch, true, true, false, false};
+}
+// Desktop keyboard/mouse state -> the same ControlState the touch
+// HUD writes, so session/game logic never branches on platform.
+struct KeyMouseState {
+  bool forward=false, back=false, left=false, right=false;
+  bool jump=false, sprint=false, sit=false, lie=false, context=false;
+  float mouseDX=0, mouseDY=0;  // drag delta this frame (normalised)
+};
+inline ControlState controlsFromKeyMouse(const KeyMouseState& k) {
+  ControlState c;
+  c.joystickX = (k.right?1.f:0.f) - (k.left?1.f:0.f);
+  c.joystickY = (k.forward?1.f:0.f) - (k.back?1.f:0.f);
+  const float m = std::hypot(c.joystickX, c.joystickY);
+  if (m > 1.f) { c.joystickX/=m; c.joystickY/=m; }
+  // Full keyboard push = walk; Shift held = sprint (not auto-run toggle).
+  if (!k.sprint && m > 0.f) { c.joystickX*=0.8f; c.joystickY*=0.8f; }
+  c.cameraDX=k.mouseDX; c.cameraDY=k.mouseDY;
+  c.jump=k.jump; c.sprint=k.sprint; c.sit=k.sit; c.lie=k.lie;
+  c.context=k.context;
+  return c;
+}
 
 enum class Pose { Idle, Walk, Run, Jump, Sit, Lie, Crawl };
 inline const char* poseName(Pose p) {
@@ -605,6 +655,32 @@ class GameSession {
       }
   }
 
+  // Desktop: developer extra button fired by its declared key.
+  // Returns true when a declared button/action matched.
+  bool pressHudButtonByKey(const std::string& key) {
+    if (key.empty()) return false;
+    for (const auto& el : decl_.hud)
+      if (el.kind == "button" && el.key == key) {
+        pendingButtons_.push_back(el.action.empty() ? el.id : el.action);
+        return true;
+      }
+    for (const auto& a : decl_.inputActions)
+      if (!a.key.empty() && a.key == key) {
+        pendingButtons_.push_back(a.id);
+        return true;
+      }
+    return false;
+  }
+  // HUD elements visible on a platform: desktop/gamepad hide touch
+  // buttons (key/gamepad fires them), everything else identical.
+  std::vector<HudElement> hudForPlatform(InputPlatform p) const {
+    auto prof = profileFor(p);
+    std::vector<HudElement> out;
+    for (const auto& el : decl_.hud)
+      if (el.kind != "button" || prof.showExtraTouchButtons) out.push_back(el);
+    return out;
+  }
+
   void tick(const ControlState& in, float dt) {
     if (!started_) return;
     dt = bounds::sanitizeDt(dt, 1.f / 20.f);
@@ -691,7 +767,7 @@ class GameSession {
       sprint = true;
     } else if (joyMag > 0.05f) {
       wish = fwd * c.joystickY + right * c.joystickX;
-      sprint = joyMag > 0.92f;  // joystick full-push sprints
+      sprint = joyMag > 0.92f || c.sprint;  // full-push / Shift
       if (lying_) {  // crawl: same direction, walk pace cap via magnitude
         float m = std::min(wish.length(), 0.35f);
         wish = wish.normalized() * m;

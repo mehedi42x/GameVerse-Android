@@ -125,6 +125,10 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var camDX = 0f
     private var camDY = 0f
     private var buttons = 0
+    // Hardware keyboard/mouse (desktop-style): same package, touch
+    // buttons hide while keyboard is in use, touch brings them back.
+    private val keysDown = mutableSetOf<Int>()
+    private var keyboardMode = false
     private var speakerMuted = false
     private var micButton: android.widget.ImageButton? = null
     private var speakerButton: android.widget.ImageButton? = null
@@ -391,7 +395,17 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
         lastFrameNanos = frameTimeNanos
 
-        NativeRuntime.setControls(joyX, joyY, camDX, camDY, buttons)
+        var effJoyX = joyX; var effJoyY = joyY; var effButtons = buttons
+        if (keyboardMode) {
+            effJoyX = (if (keysDown.contains(android.view.KeyEvent.KEYCODE_D) || keysDown.contains(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)) 0.8f else 0f) -
+                      (if (keysDown.contains(android.view.KeyEvent.KEYCODE_A) || keysDown.contains(android.view.KeyEvent.KEYCODE_DPAD_LEFT)) 0.8f else 0f)
+            effJoyY = (if (keysDown.contains(android.view.KeyEvent.KEYCODE_W) || keysDown.contains(android.view.KeyEvent.KEYCODE_DPAD_UP)) 0.8f else 0f) -
+                      (if (keysDown.contains(android.view.KeyEvent.KEYCODE_S) || keysDown.contains(android.view.KeyEvent.KEYCODE_DPAD_DOWN)) 0.8f else 0f)
+            if (keysDown.contains(android.view.KeyEvent.KEYCODE_SHIFT_LEFT) || keysDown.contains(android.view.KeyEvent.KEYCODE_SHIFT_RIGHT)) { effJoyX *= 1.25f; effJoyY *= 1.25f }
+            if (keysDown.contains(android.view.KeyEvent.KEYCODE_SPACE)) effButtons = effButtons or NativeRuntime.BTN_JUMP
+            if (keysDown.contains(android.view.KeyEvent.KEYCODE_E)) effButtons = effButtons or NativeRuntime.BTN_CONTEXT
+        }
+        NativeRuntime.setControls(effJoyX, effJoyY, camDX, camDY, effButtons)
         camDX = 0f
         camDY = 0f
 
@@ -1364,6 +1378,16 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             event.source and InputDevice.SOURCE_DPAD == InputDevice.SOURCE_DPAD ||
             event.source and InputDevice.SOURCE_JOYSTICK ==
             InputDevice.SOURCE_JOYSTICK
+        // Hardware keyboard: desktop-style, touch buttons hide.
+        val kbKeys = intArrayOf(KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A,
+            KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT)
+        if (!fromGamepad && event.keyCode in kbKeys && running) {
+            if (!keyboardMode) { keyboardMode = true; hudButtons.values.forEach { it.visibility = View.GONE } }
+            if (event.action == KeyEvent.ACTION_DOWN) keysDown.add(event.keyCode)
+            else if (event.action == KeyEvent.ACTION_UP) keysDown.remove(event.keyCode)
+            return true
+        }
         if (fromGamepad || isDpadKey(event.keyCode)) {
             val consumed = NativeRuntime.onKey(
                 event.keyCode,
