@@ -545,6 +545,17 @@ fun SettingsScreen(state: AppState) {
                     Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                         GvRow(
                             icon = null,
+                            title = "Show online status",
+                            subtitle = "Friends can see when you play",
+                            trailing = {
+                                GvSwitch(settings.showOnlineStatus) {
+                                    state.updateSettings(settings.copy(showOnlineStatus = it))
+                                }
+                            },
+                        )
+                        HorizontalDivider(color = Color(0x734A3496))
+                        GvRow(
+                            icon = null,
                             title = "Proximity voice",
                             subtitle = "Ask before using mic in voice chat",
                             trailing = {
@@ -640,8 +651,8 @@ fun SettingsScreen(state: AppState) {
                                         settings.copy(cameraDistancePercent = it.toInt()),
                                     )
                                 },
-                                valueRange = 50f..200f,
-                                steps = 29,
+                                valueRange = 33f..133f,
+                                steps = 99,
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = GvColors.Violet,
@@ -671,6 +682,55 @@ fun SettingsScreen(state: AppState) {
                                     }
                                 },
                             )
+                            HorizontalDivider(color = Color(0x734A3496))
+                            Text(
+                                "Camera sensitivity: ${settings.cameraSensitivityPercent}%",
+                                color = GvColors.Text, fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                            Slider(
+                                value = settings.cameraSensitivityPercent.toFloat(),
+                                onValueChange = {
+                                    state.updateSettings(settings.copy(
+                                        cameraSensitivityPercent = (it / 5).toInt() * 5))
+                                },
+                                valueRange = 20f..300f, steps = 55,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = GvColors.Violet,
+                                    inactiveTrackColor = Color(0xFF2A1A5E)),
+                            )
+                            Text(
+                                "Volume: ${settings.volumePercent}%",
+                                color = GvColors.Text, fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Slider(
+                                value = settings.volumePercent.toFloat(),
+                                onValueChange = {
+                                    state.updateSettings(settings.copy(volumePercent = it.toInt()))
+                                },
+                                valueRange = 0f..100f, steps = 19,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = GvColors.Violet,
+                                    inactiveTrackColor = Color(0xFF2A1A5E)),
+                            )
+                            GvRow(icon = null, title = "Camera follow",
+                                subtitle = "Camera gradually follows movement",
+                                trailing = { GvSwitch(settings.smoothCameraFollow) {
+                                    state.updateSettings(settings.copy(smoothCameraFollow = it)) } })
+                            HorizontalDivider(color = Color(0x734A3496))
+                            GvRow(icon = null, title = "Invert camera",
+                                subtitle = "Reverse camera drag direction",
+                                trailing = { GvSwitch(settings.invertCamera) {
+                                    state.updateSettings(settings.copy(invertCamera = it)) } })
+                            HorizontalDivider(color = Color(0x734A3496))
+                            GvRow(icon = null, title = "Show FPS",
+                                subtitle = "FPS counter beside settings in game",
+                                trailing = { GvSwitch(settings.showFps) {
+                                    state.updateSettings(settings.copy(showFps = it)) } })
                         }
                     }
                 }

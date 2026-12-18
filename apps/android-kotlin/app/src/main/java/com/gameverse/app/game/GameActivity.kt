@@ -29,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -107,6 +108,9 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var contentViewSet = false
     private var lastFrameNanos = 0L
     private var lastStatusMs = 0L
+    private var fpsFrames = 0
+    private var fpsWindowMs = 0L
+    private var fpsValue = 0
     private var lastFallbackMs = 0L
 
     // Engine control state forwarded to native every frame.
@@ -416,6 +420,12 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
 
         val nowMs = System.currentTimeMillis()
+        fpsFrames++
+        if (fpsWindowMs == 0L) fpsWindowMs = nowMs
+        if (nowMs - fpsWindowMs >= 500) {
+            fpsValue = (fpsFrames * 1000 / (nowMs - fpsWindowMs)).toInt()
+            fpsFrames = 0; fpsWindowMs = nowMs
+        }
         tickRoom(nowMs)
         if (nowMs - lastStatusMs > 400) {
             lastStatusMs = nowMs
@@ -429,6 +439,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 append(NativeRuntime.voiceStatus())
                 append('\n')
                 append(roomStatusLine())
+                if (settings.showFps) append(" • $fpsValue FPS")
             }
             refreshDeclaredHud()
             val label = NativeRuntime.contextLabel()
@@ -605,76 +616,78 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
+    // In-game settings: same options/defaults/ranges as Capacitor
+    // settingsPopup (Graphics Low/High/Ultra, zoom 33-133, sens
+    // 20-300, follow, Sound, Volume, Voice mic, Show FPS, Restart,
+    // Leave at top). Controls edit-buttons not yet in native HUD.
     private fun buildSettingsPanel(): LinearLayout = panel().apply {
         visibility = View.GONE
+        addView(overlayButton("Leave game") { finish() })
         addView(panelTitle("Settings"))
+        fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+            val b = overlayButton("") {}
+            fun refresh() { b.text = "$label: ${if (get()) "on" else "off"}" }
+            b.setOnClickListener { set(!get()); saveAndApplySettings(); refresh() }
+            refresh(); addView(b)
+        }
+        fun slider(label: String, min: Int, max: Int, get: () -> Int, set: (Int) -> Unit) {
+            val t = panelText("")
+            fun refresh() { t.text = "$label: ${get()}%" }
+            refresh(); addView(t)
+            addView(SeekBar(this@GameActivity).apply {
+                this.max = max - min
+                progress = get() - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, v: Int, user: Boolean) {
+                        if (user) { set(min + v); saveAndApplySettings(); refresh() }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
+        }
         val qualityButton = overlayButton("") {}
         fun refreshQuality() {
-            qualityButton.text = "Quality: ${settings.graphicsQuality.name.lowercase()}"
+            qualityButton.text = "Graphics: ${settings.graphicsQuality.name.lowercase()}"
         }
         qualityButton.setOnClickListener {
             val next = when (settings.graphicsQuality) {
-                GraphicsQuality.LOW -> GraphicsQuality.MEDIUM
-                GraphicsQuality.MEDIUM -> GraphicsQuality.HIGH
-                GraphicsQuality.HIGH -> GraphicsQuality.LOW
+                GraphicsQuality.LOW -> GraphicsQuality.HIGH
+                GraphicsQuality.HIGH -> GraphicsQuality.ULTRA
+                GraphicsQuality.ULTRA -> GraphicsQuality.LOW
             }
             settings = settings.copy(graphicsQuality = next)
-            saveAndApplySettings()
-            refreshQuality()
+            saveAndApplySettings(); refreshQuality()
         }
-        refreshQuality()
-        addView(qualityButton)
-
-        val cameraButton = overlayButton("") {}
-        fun refreshCamera() {
-            cameraButton.text = "Camera: ${settings.cameraDistancePercent}%"
+        refreshQuality(); addView(qualityButton)
+        slider("Camera zoom", 33, 133, { settings.cameraDistancePercent }) {
+            settings = settings.copy(cameraDistancePercent = it)
         }
-        cameraButton.setOnClickListener {
-            val next = when {
-                settings.cameraDistancePercent < 100 -> 100
-                settings.cameraDistancePercent < 150 -> 150
-                settings.cameraDistancePercent < 200 -> 200
-                else -> 50
-            }
-            settings = settings.copy(cameraDistancePercent = next)
-            saveAndApplySettings()
-            refreshCamera()
+        slider("Camera sensitivity", 20, 300, { settings.cameraSensitivityPercent }) {
+            settings = settings.copy(cameraSensitivityPercent = it)
         }
-        refreshCamera()
-        addView(cameraButton)
-
-        val followButton = overlayButton("") {}
-        fun refreshFollow() {
-            followButton.text =
-                "Camera follow: ${if (settings.smoothCameraFollow) "on" else "off"}"
+        toggle("Camera follow", { settings.smoothCameraFollow }) {
+            settings = settings.copy(smoothCameraFollow = it)
         }
-        followButton.setOnClickListener {
-            settings = settings.copy(smoothCameraFollow = !settings.smoothCameraFollow)
-            saveAndApplySettings()
-            refreshFollow()
+        toggle("Invert camera", { settings.invertCamera }) {
+            settings = settings.copy(invertCamera = it)
         }
-        refreshFollow()
-        addView(followButton)
-
-        val voiceButton = overlayButton("") {}
-        fun refreshVoice() {
-            voiceButton.text = "Voice: ${if (settings.voiceEnabled) "on" else "off"}"
+        toggle("Sound", { settings.soundEffectsEnabled }) {
+            settings = settings.copy(soundEffectsEnabled = it)
         }
-        voiceButton.setOnClickListener {
-            settings = settings.copy(voiceEnabled = !settings.voiceEnabled)
-            saveAndApplySettings()
-            refreshVoice()
+        toggle("Music", { settings.musicEnabled }) {
+            settings = settings.copy(musicEnabled = it)
         }
-        refreshVoice()
-        addView(voiceButton)
-
-        addView(overlayButton("Test sound") {
-            if (!NativeRuntime.playTone(880f, 350, 0.3f)) {
-                NativeRuntime.audioStart()
-                NativeRuntime.playTone(880f, 350, 0.3f)
-            }
-        })
-        addView(overlayButton("Leave game") { finish() })
+        slider("Volume", 0, 100, { settings.volumePercent }) {
+            settings = settings.copy(volumePercent = it)
+        }
+        toggle("Voice mic", { settings.voiceEnabled }) {
+            settings = settings.copy(voiceEnabled = it)
+        }
+        toggle("Show FPS", { settings.showFps }) {
+            settings = settings.copy(showFps = it)
+        }
+        addView(overlayButton("Restart") { recreate() })
         addView(overlayButton("Close") { visibility = View.GONE })
     }
 
@@ -1061,15 +1074,16 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     private fun applySettingsToNative() {
         val tier = when (settings.graphicsQuality) {
             GraphicsQuality.LOW -> NativeRuntime.QUALITY_LOW
-            GraphicsQuality.MEDIUM -> NativeRuntime.QUALITY_MEDIUM
             GraphicsQuality.HIGH -> NativeRuntime.QUALITY_HIGH
+            GraphicsQuality.ULTRA -> NativeRuntime.QUALITY_ULTRA
         }
         NativeRuntime.setSettings(
             qualityTier = tier,
             cameraPercent = settings.cameraDistancePercent.toFloat(),
-            sensitivity = 1f,
+            sensitivity = settings.cameraSensitivityPercent / 100f,
             follow = settings.smoothCameraFollow,
             voiceEnabled = settings.voiceEnabled,
+            invertCamera = settings.invertCamera,
         )
     }
 

@@ -186,9 +186,10 @@ object NativeRuntime {
         sensitivity: Float,
         follow: Boolean,
         voiceEnabled: Boolean,
+        invertCamera: Boolean = false,
     ) {
         if (isLibraryLoaded) {
-            nativeSetSettings(qualityTier, cameraPercent, sensitivity, follow, voiceEnabled)
+            nativeSetSettings(qualityTier, cameraPercent, sensitivity, follow, voiceEnabled, invertCamera)
         }
     }
 
@@ -368,6 +369,7 @@ object NativeRuntime {
         sensitivity: Float,
         follow: Boolean,
         voiceEnabled: Boolean,
+        invertCamera: Boolean,
     )
 
     @JvmStatic

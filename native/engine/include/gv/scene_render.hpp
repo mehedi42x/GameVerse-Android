@@ -556,15 +556,19 @@ inline bool cpuSkinAppend(const CharacterMesh& mesh,
   return true;
 }
 
-// Character world transform: .gvchar space is height ~1.0, feet at
-// y=0, facing +Z at yaw 0 (session facingYaw = atan2(wish.x,wish.z)).
-// Shipped character height is 1.7 m.
+// Character world transform: .gvchar model faces +X (same data as
+// Capacitor rig; old queueRigged axis map: model +X -> local +Z,
+// model Z -> local -X). Without axis map character walked sideways.
+// Height ~1.0, feet y=0. Shipped character height is 1.7 m.
 inline constexpr float kCharacterHeightM = 1.7f;
 inline Mat4 characterModel(Vec3 feetPos, float facingYawRad) {
+  Mat4 axis{};  // columns: X->(0,0,s) Y->(0,s,0) Z->(-s,0,0)
+  axis.m[2] = kCharacterHeightM;
+  axis.m[5] = kCharacterHeightM;
+  axis.m[8] = -kCharacterHeightM;
+  axis.m[15] = 1.f;
   return multiply(translate(feetPos.x, feetPos.y, feetPos.z),
-                  multiply(rotateY(facingYawRad),
-                           scale(kCharacterHeightM, kCharacterHeightM,
-                                 kCharacterHeightM)));
+                  multiply(rotateY(facingYawRad), axis));
 }
 
 // Which skinning path a host should use. GPU when the renderer

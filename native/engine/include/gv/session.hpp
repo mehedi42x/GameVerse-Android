@@ -537,6 +537,7 @@ class GameSession {
     sensitivity_ = bounds::clampFinite(s, 0.1f, 4.f, 1.f);
   }
   void setCameraFollow(bool on) { follow_ = on; }  // default OFF (owner rule)
+  void setInvertCamera(bool on) { invertCamera_ = on; }
   void setQuality(QualitySettings q) { quality_ = q; }
   QualitySettings quality() const { return quality_; }
 
@@ -605,12 +606,15 @@ class GameSession {
     }
 
     // Camera drag (works while airborne too).
-    camera_.yaw += bounds::clampFinite(c.cameraDX, -1.f, 1.f, 0.f) *
-                   3.2f * sensitivity_;
+    // Owner/Capacitor convention: drag right turns camera right
+    // (old app: cam.yaw -= dx). Invert setting flips both axes.
+    const float inv = invertCamera_ ? -1.f : 1.f;
+    camera_.yaw -= bounds::clampFinite(c.cameraDX, -1.f, 1.f, 0.f) *
+                   3.2f * sensitivity_ * inv;
     camera_.pitch = bounds::clampFinite(
         camera_.pitch +
             bounds::clampFinite(c.cameraDY, -1.f, 1.f, 0.f) * 2.2f *
-                sensitivity_,
+                sensitivity_ * inv,
         -0.35f, 1.25f, camera_.pitch);
 
     // Wish direction is camera-relative; auto-run drives forward.
@@ -789,6 +793,7 @@ class GameSession {
   OrbitCamera camera_;
   QualitySettings quality_;
   float sensitivity_ = 1.f;
+  bool invertCamera_ = false;
   bool follow_ = false;
   float facingYaw_ = 0;
   Pose pose_ = Pose::Idle;

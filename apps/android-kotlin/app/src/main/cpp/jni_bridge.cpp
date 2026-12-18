@@ -683,7 +683,8 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetControls(
 JNIEXPORT void JNICALL
 Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetSettings(
     JNIEnv*, jclass, jint quality_tier, jfloat camera_percent,
-    jfloat sensitivity, jboolean follow, jboolean voice_enabled) {
+    jfloat sensitivity, jboolean follow, jboolean voice_enabled,
+    jboolean invert_camera) {
   Host& h = host();
   std::lock_guard<std::mutex> lock(h.mutex);
   gv::session::QualitySettings q;
@@ -695,6 +696,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetSettings(
   h.session.setCameraZoomPercent(camera_percent);
   h.session.setCameraSensitivity(sensitivity);
   h.session.setCameraFollow(follow == JNI_TRUE);
+  h.session.setInvertCamera(invert_camera == JNI_TRUE);
   h.voice.setEnabled(voice_enabled == JNI_TRUE);
 }
 

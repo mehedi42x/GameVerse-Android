@@ -2,7 +2,7 @@ package com.gameverse.app.data.settings
 
 import android.content.Context
 
-enum class GraphicsQuality { LOW, MEDIUM, HIGH }
+enum class GraphicsQuality { LOW, HIGH, ULTRA }
 
 /**
  * Local-only app/gameplay settings (not account data; never sent to the
@@ -17,6 +17,12 @@ data class AppSettings(
     val soundEffectsEnabled: Boolean = true,
     val voiceEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
+    // Restored Capacitor gameSettings (same defaults/ranges):
+    val cameraSensitivityPercent: Int = 100, // 20..300 step 5
+    val volumePercent: Int = 80, // 0..100
+    val showFps: Boolean = false,
+    val invertCamera: Boolean = false,
+    val showOnlineStatus: Boolean = true,
 )
 
 interface SettingsStore {
@@ -32,23 +38,33 @@ class SharedPrefsSettingsStore(context: Context) : SettingsStore {
         graphicsQuality = runCatching {
             GraphicsQuality.valueOf(prefs.getString("quality", null) ?: "HIGH")
         }.getOrDefault(GraphicsQuality.HIGH),
-        cameraDistancePercent = prefs.getInt("camera_percent", 100).coerceIn(50, 200),
+        cameraDistancePercent = prefs.getInt("camera_percent", 100).coerceIn(33, 133),
         smoothCameraFollow = prefs.getBoolean("smooth_follow", false),
         musicEnabled = prefs.getBoolean("music", true),
         soundEffectsEnabled = prefs.getBoolean("sfx", true),
         voiceEnabled = prefs.getBoolean("voice", true),
         notificationsEnabled = prefs.getBoolean("notifications", true),
+        cameraSensitivityPercent = prefs.getInt("sens_percent", 100).coerceIn(20, 300),
+        volumePercent = prefs.getInt("volume_percent", 80).coerceIn(0, 100),
+        showFps = prefs.getBoolean("show_fps", false),
+        invertCamera = prefs.getBoolean("invert_camera", false),
+        showOnlineStatus = prefs.getBoolean("online_status", true),
     )
 
     override fun save(settings: AppSettings) {
         prefs.edit()
             .putString("quality", settings.graphicsQuality.name)
-            .putInt("camera_percent", settings.cameraDistancePercent.coerceIn(50, 200))
+            .putInt("camera_percent", settings.cameraDistancePercent.coerceIn(33, 133))
             .putBoolean("smooth_follow", settings.smoothCameraFollow)
             .putBoolean("music", settings.musicEnabled)
             .putBoolean("sfx", settings.soundEffectsEnabled)
             .putBoolean("voice", settings.voiceEnabled)
             .putBoolean("notifications", settings.notificationsEnabled)
+            .putInt("sens_percent", settings.cameraSensitivityPercent.coerceIn(20, 300))
+            .putInt("volume_percent", settings.volumePercent.coerceIn(0, 100))
+            .putBoolean("show_fps", settings.showFps)
+            .putBoolean("invert_camera", settings.invertCamera)
+            .putBoolean("online_status", settings.showOnlineStatus)
             .apply()
     }
 
