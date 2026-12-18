@@ -1,10 +1,8 @@
 name: Android Native APK (Kotlin/NDK/Vulkan)
 
-# Side-by-side native build. This does NOT replace the shipping Capacitor
-# APK (.github/workflows/android-apk.yml, apk-latest release): the Kotlin
-# app keeps its .kotlin applicationId suffix, this workflow only uploads
-# a CI artifact, and nothing is published to players from here.
-# Migration sequence: docs/NATIVE_PACKAGE_MIGRATION.md.
+# Kotlin native Android build (the only Android app version in this
+# repo; the old Capacitor app was removed 2026-12-18). This workflow
+# only uploads a CI artifact; nothing is published to players from here.
 
 on:
   workflow_dispatch:
@@ -12,7 +10,7 @@ on:
     branches: [main]
     paths:
       - "apps/android-kotlin/**"
-      - "apps/android/www/assets/**"
+      - "apps/android-kotlin/app/src/main/assets/**"
       - "native/**"
       - "packages/game-package/**"
       - "scripts/convert-gvpkg.mjs"
@@ -71,8 +69,8 @@ jobs:
           ./native/build/gv_session_tests \
             games/farmverse/scene.json \
             games/parkour-adventure/scene.json \
-            apps/android/www/assets/boy-rigged.gvchar \
-            apps/android/www/assets/girl-rigged.gvchar \
+            apps/android-kotlin/app/src/main/assets/boy-rigged.gvchar \
+            apps/android-kotlin/app/src/main/assets/girl-rigged.gvchar \
             gvpkg-out/*.gvpkg
 
   # Kotlin/Compose shell + NDK/CMake native library (Vulkan probe).
