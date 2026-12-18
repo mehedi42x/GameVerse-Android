@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * GameVerse brand theme: graphite / silver monochrome.
+ * GameVerse brand theme: Deep Black/Charcoal + Electric Purple/Neon Blue (GameVerse-Brand tokens).
  * Dark = light-black + dark grey surfaces. Light = light grey +
  * white surfaces. No colourful accents; silver is the brand accent.
  * Legacy token names (Purple/Violet/...) map onto graphite/silver so
@@ -36,21 +36,21 @@ data class GvPalette(
 )
 
 val GvDarkPalette = GvPalette(
-    bg = Color(0xFF131218), bgNav = Color(0xF01A1A1D),
-    card = Color(0xFF1E1D26), card2 = Color(0xFF2A2938),
-    line = Color(0xFF34343A), primary = Color(0xFF6D5DF6),
-    primary2 = Color(0xFF8B7CFF), accent = Color(0xFF2DD4D8),
-    text = Color(0xFFF2F2F4), muted = Color(0xFFA7A7B0),
-    chipText = Color(0xFFD8D8DE), navMuted = Color(0xFF8E8E97),
+    bg = Color(0xFF0B0D12), bgNav = Color(0xF00B0D12),
+    card = Color(0xFF151821), card2 = Color(0xFF1C202B),
+    line = Color(0xFF262B38), primary = Color(0xFF7657FF),
+    primary2 = Color(0xFF9A83FF), accent = Color(0xFF35C8FF),
+    text = Color(0xFFFFFFFF), muted = Color(0xFF9298A5),
+    chipText = Color(0xFFD8DBE3), navMuted = Color(0xFF9298A5),
     errorBg = Color(0xFF3A1D22), errorText = Color(0xFFF0B4BC),
-    outline = Color(0xFF4A4A52), glow = Color(0xFF3B3570),
+    outline = Color(0xFF343B4D), glow = Color(0xFF2A2160),
 )
 val GvLightPalette = GvPalette(
-    bg = Color(0xFFF2F2F4), bgNav = Color(0xF0FFFFFF),
-    card = Color(0xFFFFFFFF), card2 = Color(0xFFE9E9ED),
-    line = Color(0xFFD6D6DD), primary = Color(0xFF5B4BE0),
-    primary2 = Color(0xFF7A6AF0), accent = Color(0xFF0E9AA7),
-    text = Color(0xFF17171A), muted = Color(0xFF6B6B74),
+    bg = Color(0xFFF4F5F7), bgNav = Color(0xF0FFFFFF),
+    card = Color(0xFFFFFFFF), card2 = Color(0xFFECEEF2),
+    line = Color(0xFFE2E5EB), primary = Color(0xFF5F42E6),
+    primary2 = Color(0xFF7657FF), accent = Color(0xFF0B7FA8),
+    text = Color(0xFF0B0D12), muted = Color(0xFF5C6270),
     chipText = Color(0xFF3A3A41), navMuted = Color(0xFF8E8E97),
     errorBg = Color(0xFFFBE9EB), errorText = Color(0xFF9C2B3A),
     outline = Color(0xFFB9B9C2), glow = Color(0xFFDCD8FF),
