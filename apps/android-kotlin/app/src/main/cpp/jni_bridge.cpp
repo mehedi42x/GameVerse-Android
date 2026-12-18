@@ -28,14 +28,18 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
+#include <sys/stat.h>
 #include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "aaudio_backend.hpp"
@@ -66,6 +70,11 @@ struct Host {
   std::string package_path;
   std::string entry_scene;
   std::string character;
+  // Identity of the loaded package file (size + mtime + content
+  // hash). The same path can be overwritten by a game update while
+  // this process lives; path alone must not skip the reload.
+  std::uint64_t package_fingerprint = 0;
+  bool package_fingerprint_valid = false;
   gv::session::GameSession session;
   gv::session::VoiceSession voice;  // no media transport bundled yet
   gv::session::ControlState controls;
@@ -80,8 +89,11 @@ struct Host {
   gv::render::TextureImage character_atlas;
   bool atlas_is_real = false;
   gv::Vec3 mesh_center{1e9f, 0, 1e9f};
-  double mesh_age = 1e9;
-  std::uint64_t mesh_hash = 0;
+  // Resident map: built once, kept in RAM/GPU. resident_all means
+  // the whole map fit the device budget -> never rebuild.
+  bool resident_all = false;
+  float resident_radius = 0;
+  std::size_t resident_boxes = 0, resident_total = 0;
   std::vector<gv::render::SceneVertex> cpu_char_vertices;
   // Remote players from room snapshots (Kotlin setRemotePlayers,
   // stride 6 floats: slot, x, y, z, yaw, state). Replaced wholesale
@@ -97,6 +109,31 @@ struct Host {
   std::vector<RemotePlayer> remote_players;
   std::vector<gv::render::SceneVertex> remote_vertices;
   std::vector<std::uint32_t> remote_indices;
+  // Frame scratch, capacity retained: no per-frame allocation in
+  // pose sampling / skinning (big-engine frame-loop practice).
+  std::vector<std::array<float, 16>> bones_scratch;
+  std::vector<std::array<float, 16>> remote_bones_scratch;
+  std::vector<gv::render::SceneVertex> skin_scratch;
+  std::array<float, gv::render::kMaxGpuJoints * 16> packed_scratch{};
+  std::vector<gv::runtime::KernelEffect> effects_scratch;
+  // Procedural-texture cache (CPU copies), LRU-bounded so switching
+  // games cannot grow it without limit. Guarded by `mutex`.
+  struct TexCacheEntry {
+    gv::render::TextureImage image;
+    std::uint64_t last_use = 0;
+  };
+  std::map<std::string, TexCacheEntry> tex_cache;
+  std::uint64_t tex_cache_clock = 0;
+  // Last computed status lines, for lock-free-ish reads: a crash
+  // handler (CrashCapture) may ask for status while another thread
+  // holds `mutex` (possibly the crashing thread itself). Status
+  // getters try_lock `mutex`; on failure they return these
+  // snapshots instead of deadlocking. `snapshot_mutex` is only ever
+  // held for a string copy and is never held while acquiring
+  // `mutex`, so the two locks cannot deadlock against each other.
+  std::mutex snapshot_mutex;
+  std::string renderer_status_snapshot = "Vulkan status not sampled yet";
+  std::string session_status_snapshot = "session status not sampled yet";
 };
 
 // Room movement state byte -> protected pose (RoomProtocol parity).
@@ -111,46 +148,72 @@ gv::session::Pose remotePose(int state) {
   }
 }
 
-// Rebuild the area-streamed textured scene mesh and hand it to the
-// renderer. Textures are procedural per declared name (cached by
-// key inside the renderer across rebuilds).
+// Device memory budget for the resident map mesh: 1/8 of total
+// RAM, clamped 96..640 MiB. The map loads once up to this budget
+// and stays resident; no load/delete streaming churn.
+std::size_t residentBudgetBytes() {
+  long pages = sysconf(_SC_PHYS_PAGES);
+  long pageSize = sysconf(_SC_PAGE_SIZE);
+  std::size_t total = (pages > 0 && pageSize > 0)
+      ? std::size_t(pages) * std::size_t(pageSize) : 0;
+  std::size_t budget = total / 8;
+  const std::size_t lo = 96ull * 1024 * 1024;
+  const std::size_t hi = 640ull * 1024 * 1024;
+  if (budget < lo) budget = lo;
+  if (budget > hi) budget = hi;
+  return budget;
+}
+
+// Build the resident scene mesh ONCE (whole map if it fits the
+// device budget) and hand it to the renderer. Textures are
+// procedural per declared name (cached by key across builds).
 void rebuildSceneMesh(Host& h) {
-  gv::session::DrawList dl = h.session.drawList();
-  // Skip the rebuild entirely when the streamed set is unchanged
-  // (small maps fit inside the load radius: crossing the 48 m
-  // rebuild threshold then rebuilt + re-uploaded an identical
-  // multi-MB mesh, a 100 ms frame = the 8-10 FPS dip).
-  std::uint64_t hash = dl.boxes.size() * 1469598103934665603ull;
+  gv::session::DrawList dl =
+      h.session.drawListResident(residentBudgetBytes());
+  h.resident_all = dl.culledByArea == 0;
+  h.resident_boxes = dl.boxes.size();
+  h.resident_total = dl.totalBoxes;
+  h.resident_radius = 0;
+  gv::Vec3 pos = h.session.playerPos();
   for (const auto& b : dl.boxes) {
-    auto mix = [&](float v) {
-      hash ^= std::uint64_t(std::llround(v * 64.f)) + 0x9e3779b97f4a7c15ull;
-      hash *= 1099511628211ull;
-    };
-    mix(b.center.x); mix(b.center.y); mix(b.center.z);
-    mix(b.size.x); mix(b.size.y); mix(b.size.z);
+    float d = std::hypot(b.center.x - pos.x, b.center.z - pos.z);
+    if (d > h.resident_radius) h.resident_radius = d;
   }
-  if (hash == h.mesh_hash && h.renderer.hasSceneMesh()) {
-    h.mesh_center = h.session.playerPos();
-    h.mesh_age = 0;
-    return;
-  }
-  h.mesh_hash = hash;
   gv::render::SceneMesh mesh =
       gv::render::buildSceneMesh(gv::render::renderBoxes(dl));
-  static std::map<std::string, gv::render::TextureImage> tex_cache;
   std::vector<gv::render::TextureImage> textures;
   std::set<std::string> seenTex;
   for (const auto& batch : mesh.batches) {
     if (!seenTex.insert(batch.textureKey).second) continue;
-    auto it = tex_cache.find(batch.textureKey);
-    if (it == tex_cache.end())
-      it = tex_cache.emplace(batch.textureKey,
-          gv::render::proceduralTexture(batch.textureKey)).first;
-    textures.push_back(it->second);
+    auto it = h.tex_cache.find(batch.textureKey);
+    if (it == h.tex_cache.end())
+      it = h.tex_cache
+               .emplace(batch.textureKey,
+                        Host::TexCacheEntry{
+                            gv::render::proceduralTexture(batch.textureKey),
+                            0})
+               .first;
+    it->second.last_use = ++h.tex_cache_clock;
+    textures.push_back(it->second.image);
+  }
+  // Evict least-recently-used entries beyond the budget (never an
+  // entry the resident mesh just used). Procedural textures are
+  // 128x128 RGBA = 64 KiB, so 128 entries ~= 8 MiB of CPU copies;
+  // the renderer keeps its own GPU copies of the live set.
+  constexpr std::size_t kTexCacheMaxEntries = 128;
+  while (h.tex_cache.size() > kTexCacheMaxEntries) {
+    auto victim = h.tex_cache.end();
+    for (auto it = h.tex_cache.begin(); it != h.tex_cache.end(); ++it) {
+      if (seenTex.count(it->first)) continue;
+      if (victim == h.tex_cache.end() ||
+          it->second.last_use < victim->second.last_use)
+        victim = it;
+    }
+    if (victim == h.tex_cache.end()) break;  // live set alone is bigger
+    h.tex_cache.erase(victim);
   }
   h.renderer.setSceneMesh(std::move(mesh), std::move(textures));
-  h.mesh_center = h.session.playerPos();
-  h.mesh_age = 0;
+  h.mesh_center = pos;
 }
 
 void refreshCharacterRender(Host& h) {
@@ -171,27 +234,60 @@ void writeSave(Host& h) {
     h.save_status = "save failed: " + saved.error;
     return;
   }
-  std::ofstream out(savePath(h), std::ios::binary | std::ios::trunc);
-  if (!out) {
-    h.save_status = "save failed: cannot write " + savePath(h);
+  // Atomic publish: write to a sibling temp file, flush/close, then
+  // rename over the save. A kill mid-write leaves the previous save
+  // intact instead of a torn file restoreSave must reject.
+  const std::string path = savePath(h);
+  const std::string tmp = path + ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      h.save_status = "save failed: cannot write " + tmp;
+      return;
+    }
+    out.write(reinterpret_cast<const char*>(saved.bytes.data()),
+              std::streamsize(saved.bytes.size()));
+    out.flush();
+    if (!out) {
+      h.save_status = "save failed: short write";
+      out.close();
+      std::remove(tmp.c_str());
+      return;
+    }
+  }  // close before rename
+  if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+    h.save_status = "save failed: rename over " + path;
+    std::remove(tmp.c_str());
     return;
   }
-  out.write(reinterpret_cast<const char*>(saved.bytes.data()),
-            std::streamsize(saved.bytes.size()));
-  h.save_status = out ? "save written (" +
-                            std::to_string(saved.bytes.size()) + " B, local)"
-                      : "save failed: short write";
+  h.save_status = "save written (" +
+                  std::to_string(saved.bytes.size()) + " B, local)";
 }
 
 void readSave(Host& h) {
-  std::ifstream in(savePath(h), std::ios::binary);
+  std::ifstream in(savePath(h), std::ios::binary | std::ios::ate);
   if (!in) {
     h.save_status = "save: none found (fresh start)";
     return;
   }
-  std::vector<std::uint8_t> bytes(
-      (std::istreambuf_iterator<char>(in)),
-      std::istreambuf_iterator<char>());
+  // Size cap before allocating: a corrupt/hostile save file must not
+  // be slurped whole into RAM. serializeSave never exceeds
+  // kMaxSaveBytes, so anything larger is not one of ours.
+  std::streamoff size = in.tellg();
+  if (size < 0 ||
+      std::size_t(size) > gv::runtime::kMaxSaveBytes) {
+    h.save_status = "save rejected: size " +
+                    std::to_string((long long)size) + " out of bounds";
+    return;
+  }
+  std::vector<std::uint8_t> bytes;
+  bytes.resize(std::size_t(size));
+  in.seekg(0);
+  if (size > 0 &&
+      !in.read(reinterpret_cast<char*>(bytes.data()), size)) {
+    h.save_status = "save rejected: short read";
+    return;
+  }
   gv::runtime::SaveResult restored =
       gv::runtime::restoreSave(h.kernel, bytes);
   h.save_status = restored.ok
@@ -199,6 +295,44 @@ void readSave(Host& h) {
                             std::to_string(restored.restoredFields) +
                             " fields, local)"
                       : "save rejected: " + restored.error;
+}
+
+// Cheap identity for a package file: size + mtime + FNV-1a over the
+// first/last 64 KiB (full hash of a multi-MB package on every launch
+// re-register would reintroduce the UI-thread cost the skip exists
+// to avoid; head+tail covers header/manifest and appended payload).
+// Returns false when the file cannot be stat'ed/read.
+bool packageFingerprint(const std::string& path, std::uint64_t& out) {
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0 || st.st_size <= 0) return false;
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  std::uint64_t hash = 1469598103934665603ull;
+  auto mix = [&hash](const void* data, std::size_t n) {
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    for (std::size_t i = 0; i < n; ++i) {
+      hash ^= bytes[i];
+      hash *= 1099511628211ull;
+    }
+  };
+  mix(&st.st_size, sizeof(st.st_size));
+  mix(&st.st_mtime, sizeof(st.st_mtime));
+#if defined(__linux__)
+  mix(&st.st_mtim.tv_nsec, sizeof(st.st_mtim.tv_nsec));
+#endif
+  constexpr std::streamoff kSample = 64 * 1024;
+  std::vector<char> buf;
+  buf.resize(std::size_t(kSample));
+  std::streamoff head = std::min<std::streamoff>(st.st_size, kSample);
+  if (!in.read(buf.data(), head)) return false;
+  mix(buf.data(), std::size_t(head));
+  if (st.st_size > kSample) {
+    in.seekg(st.st_size - kSample);
+    if (!in.read(buf.data(), kSample)) return false;
+    mix(buf.data(), std::size_t(kSample));
+  }
+  out = hash;
+  return true;
 }
 
 Host& host() {
@@ -232,6 +366,15 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetCrashLogPath(
   gv::host::crash::setLogPath(toString(env, path));
 }
 
+JNIEXPORT void JNICALL
+Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetPipelineCachePath(
+    JNIEnv* env, jclass, jstring path) {
+  std::string cache_path = toString(env, path);  // JNI convert pre-lock
+  Host& h = host();
+  std::lock_guard<std::mutex> lock(h.mutex);
+  h.renderer.setPipelineCachePath(std::move(cache_path));
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_gameverse_app_nativebridge_NativeRuntime_nativeVersion(JNIEnv* env,
                                                                 jclass) {
@@ -252,6 +395,11 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeLaunchGame(
     GV_LOGE("launch rejected: unknown character '%s'", character.c_str());
     return JNI_FALSE;
   }
+  // Fingerprint (stat + head/tail sample) before locking: file IO
+  // must not extend the host critical section.
+  std::uint64_t fingerprint = 0;
+  const bool have_fingerprint =
+      !path.empty() && packageFingerprint(path, fingerprint);
   Host& h = host();
   std::lock_guard<std::mutex> lock(h.mutex);
   // AppState.playGame registers the launch, then GameActivity.onCreate
@@ -261,10 +409,17 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeLaunchGame(
   // session. A different package/character still reloads, and after
   // onDestroy (session stopped) the same package loads again.
   if (!path.empty() && h.session.started() && h.package_path == path &&
-      h.entry_scene == scene && h.character == character) {
+      h.entry_scene == scene && h.character == character &&
+      have_fingerprint && h.package_fingerprint_valid &&
+      h.package_fingerprint == fingerprint) {
     GV_LOGI("launch already loaded: %s", path.c_str());
     return JNI_TRUE;
   }
+  // Same path but changed bytes (game update overwrote the file):
+  // fall through and reload instead of playing the stale session.
+  h.package_fingerprint = fingerprint;
+  h.package_fingerprint_valid = have_fingerprint;
+  h.tex_cache.clear();  // new package: drop previous game's textures
   h.package_path = path;
   h.entry_scene = scene;
   h.character = character;
@@ -413,6 +568,9 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeOnDestroy(JNIEnv*,
   h.package_path.clear();
   h.entry_scene.clear();
   h.character.clear();
+  h.package_fingerprint = 0;
+  h.package_fingerprint_valid = false;
+  h.tex_cache.clear();
   GV_LOGI("native host destroyed");
 }
 
@@ -456,6 +614,11 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSurfaceChanged(
 JNIEXPORT jint JNICALL
 Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
     JNIEnv*, jclass, jfloat dt_seconds) {
+  // Validate dt once at the boundary: NaN/Inf/negative become 0, a
+  // hitch is capped. Session/kernel/renderer clamp further to their
+  // own maxima; nothing downstream ever sees a non-finite dt.
+  if (!std::isfinite(dt_seconds) || dt_seconds < 0.f) dt_seconds = 0.f;
+  if (dt_seconds > 0.25f) dt_seconds = 0.25f;
   Host& h = host();
   if (h.paused.load(std::memory_order_relaxed))
     return gv::host::VulkanRenderer::kDrawNotReady;
@@ -476,7 +639,8 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
   h.kernel.tick(dt_seconds,
                 gv::runtime::Vec3{player.x, player.y, player.z},
                 h.session.firedActions());
-  for (const gv::runtime::KernelEffect& e : h.kernel.drainEffects()) {
+  h.kernel.drainEffectsInto(h.effects_scratch);
+  for (const gv::runtime::KernelEffect& e : h.effects_scratch) {
     switch (e.kind) {
       case gv::runtime::KernelEffect::Kind::Message:
         h.last_message = e.text;
@@ -501,17 +665,22 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
     }
   }
 
-  // Area-streamed mesh rebuild: on movement or age, not per frame.
-  h.mesh_age += dt_seconds;
+  // Resident map: no streaming churn. Whole map resident -> never
+  // rebuild. Only if the map exceeded the device budget and the
+  // player leaves the resident area do we re-resident around the
+  // new position (rare, not per-48m).
   gv::Vec3 pos = h.session.playerPos();
-  float moved = std::hypot(pos.x - h.mesh_center.x,
-                           pos.z - h.mesh_center.z);
-  if (moved > 48.f) rebuildSceneMesh(h);  // no periodic rebuild: full mesh+GPU re-upload every 2s was the lag spike
+  if (!h.resident_all && h.renderer.hasSceneMesh()) {
+    float moved = std::hypot(pos.x - h.mesh_center.x,
+                             pos.z - h.mesh_center.z);
+    if (moved > std::max(64.f, h.resident_radius * 0.75f))
+      rebuildSceneMesh(h);
+  }
 
   gv::host::VulkanRenderer::SceneFrame frame;
   float aspect = h.renderer.aspectRatio();
   frame.viewProj = gv::render::cameraViewProj(
-      h.session.camera(), aspect, h.session.quality().loadRadius());
+      h.session.camera(), aspect, h.session.sceneExtentRadius());
   gv::Vec3 cam = h.session.camera().position();
   frame.camPos[0] = cam.x;
   frame.camPos[1] = cam.y;
@@ -524,9 +693,9 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
   frame.fogDistance = h.session.package().scene.fog;
 
   // Protected character pose -> GPU bones or CPU-skinned vertices.
-  std::array<float, gv::render::kMaxGpuJoints * 16> packed{};
+  auto& packed = h.packed_scratch;
   if (h.character_asset.ok && h.character_mesh.ok) {
-    std::vector<std::array<float, 16>> bones;
+    auto& bones = h.bones_scratch;
     if (h.character_asset.samplePose(h.session.pose(),
                                      float(h.session.animTime()),
                                      h.session.prevPose(),
@@ -574,7 +743,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
     int appended = 0;
     for (const Host::RemotePlayer& remote : h.remote_players) {
       gv::session::Pose pose = remotePose(remote.state);
-      std::vector<std::array<float, 16>> bones;
+      auto& bones = h.remote_bones_scratch;
       float phase = float(h.session.animTime()) + remote.slot * 0.37f;
       gv::session::JumpAnim rj;
       rj.airborne = pose == gv::session::Pose::Jump;
@@ -586,7 +755,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
           {remote.x, remote.y, remote.z}, remote.yaw);
       if (gv::render::cpuSkinAppend(h.character_mesh, bones, model,
                                     h.remote_vertices,
-                                    h.remote_indices))
+                                    h.remote_indices, h.skin_scratch))
         appended++;
     }
     if (appended > 0) {
@@ -605,10 +774,22 @@ JNIEXPORT jstring JNICALL
 Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRendererStatus(
     JNIEnv* env, jclass) {
   Host& h = host();
-  std::lock_guard<std::mutex> lock(h.mutex);
+  // try_lock, never block: CrashCapture may call this from a crash
+  // handler while the crashing thread holds h.mutex. On contention
+  // return the last sampled snapshot instead of deadlocking.
+  std::unique_lock<std::mutex> lock(h.mutex, std::try_to_lock);
+  if (!lock.owns_lock()) {
+    std::lock_guard<std::mutex> snap(h.snapshot_mutex);
+    return newString(env, h.renderer_status_snapshot +
+                              " | (status snapshot: host busy)");
+  }
   std::string status = h.renderer.status();
   if (h.session.started() && !h.renderer.hasSceneMesh())
     status += " | scene loaded, mesh not built yet";
+  {
+    std::lock_guard<std::mutex> snap(h.snapshot_mutex);
+    h.renderer_status_snapshot = status;
+  }
   return newString(env, status);
 }
 
@@ -741,20 +922,29 @@ JNIEXPORT jstring JNICALL
 Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSessionStatus(
     JNIEnv* env, jclass) {
   Host& h = host();
-  std::lock_guard<std::mutex> lock(h.mutex);
+  // Same anti-deadlock contract as nativeRendererStatus (crash path).
+  std::unique_lock<std::mutex> lock(h.mutex, std::try_to_lock);
+  if (!lock.owns_lock()) {
+    std::lock_guard<std::mutex> snap(h.snapshot_mutex);
+    return newString(env, h.session_status_snapshot +
+                              " | (status snapshot: host busy)");
+  }
   std::string status = h.session.statusLine();
   if (h.session.started()) {
-    gv::session::DrawList dl = h.session.drawList();
     char buf[224];
     std::snprintf(buf, sizeof(buf),
-                  " | draw-list %zu/%zu boxes (area-streamed) | "
+                  " | resident %zu/%zu boxes | "
                   "remotes %zu | %s",
-                  dl.boxes.size(), dl.totalBoxes,
+                  h.resident_boxes, h.resident_total,
                   h.remote_players.size(),
                   h.character_asset_status.c_str());
     status += buf;
     status += " | " + h.kernel_status + " | " + h.save_status;
     if (!h.last_message.empty()) status += " | msg: " + h.last_message;
+  }
+  {
+    std::lock_guard<std::mutex> snap(h.snapshot_mutex);
+    h.session_status_snapshot = status;
   }
   return newString(env, status);
 }
@@ -820,6 +1010,44 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeSetRemotePlayers(
   h.remote_players = std::move(players);
 }
 
+// JSON string escaping for game-declared text (ids/labels/icons are
+// developer-controlled and may contain quotes, backslashes, control
+// characters or long strings; unescaped interpolation produced
+// invalid JSON the Kotlin parser then dropped).
+static std::string jsonEscape(const std::string& in) {
+  std::string out;
+  out.reserve(in.size() + 8);
+  for (unsigned char c : in) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char esc[8];
+          std::snprintf(esc, sizeof(esc), "\\u%04x", c);
+          out += esc;
+        } else {
+          out += char(c);  // UTF-8 bytes pass through
+        }
+    }
+  }
+  return out;
+}
+
+// JSON number: %.3f of a non-finite double would emit inf/nan, which
+// is not JSON. Clamp to 0 instead.
+static std::string jsonNumber(double v) {
+  if (!std::isfinite(v)) v = 0;
+  char buf[40];
+  std::snprintf(buf, sizeof(buf), "%.3f", v);
+  return buf;
+}
+
 // Declared HUD elements with host-resolved values, as a JSON array
 // string for the Kotlin HUD: [{id,kind,label,anchor,value,max}].
 // vars.* / player.health etc. resolve from the runtime kernel.
@@ -835,15 +1063,16 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeHudJson(JNIEnv* env,
     for (const auto& el : h.session.decl().hud) {
       if (!first) out += ",";
       first = false;
-      char buf[512];
-      std::snprintf(buf, sizeof(buf),
-                    "{\"id\":\"%s\",\"kind\":\"%s\",\"label\":\"%s\","
-                    "\"anchor\":\"%s\",\"value\":%.3f,\"max\":%.3f," "\"action\":\"%s\",\"icon\":\"%s\",\"key\":\"%s\"}",
-                    el.id.c_str(), el.kind.c_str(), el.label.c_str(),
-                    el.anchor.c_str(), h.session.hudValue(el, vars),
-                    h.session.hudMax(el, vars), el.action.c_str(),
-                    el.icon.c_str(), el.key.c_str());
-      out += buf;
+      out += "{\"id\":\"" + jsonEscape(el.id) +
+             "\",\"kind\":\"" + jsonEscape(el.kind) +
+             "\",\"label\":\"" + jsonEscape(el.label) +
+             "\",\"anchor\":\"" + jsonEscape(el.anchor) +
+             "\",\"value\":" +
+             jsonNumber(h.session.hudValue(el, vars)) +
+             ",\"max\":" + jsonNumber(h.session.hudMax(el, vars)) +
+             ",\"action\":\"" + jsonEscape(el.action) +
+             "\",\"icon\":\"" + jsonEscape(el.icon) +
+             "\",\"key\":\"" + jsonEscape(el.key) + "\"}";
     }
   }
   out += "]";
@@ -913,7 +1142,9 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeLoadCharacter(
                 h.atlas_is_real ? "real" : "fallback");
   h.character_asset_status = buf;
   GV_LOGI("%s", buf);
-  return posed ? JNI_TRUE : JNI_FALSE;
+  // A parsed asset whose mesh extraction failed renders nothing;
+  // reporting success hid that behind a character-less scene.
+  return (posed && h.character_mesh.ok) ? JNI_TRUE : JNI_FALSE;
 }
 
 // Decoded Boy/Girl atlas (RGBA8) from the shell (Bitmap decode of
@@ -947,12 +1178,16 @@ JNIEXPORT jboolean JNICALL
 Java_com_gameverse_app_nativebridge_NativeRuntime_nativeVoiceJoin(
     JNIEnv* env, jclass, jstring game_id, jstring lobby_id,
     jboolean mic_permission) {
+  // Convert JNI strings BEFORE taking the host mutex: GetStringUTFChars
+  // can allocate/block in ART and must not extend the critical
+  // section every other host call waits on.
+  std::string game = toString(env, game_id);
+  std::string lobby = toString(env, lobby_id);
   Host& h = host();
   std::lock_guard<std::mutex> lock(h.mutex);
   // No WebRTC transport is bundled in the native host yet, so this
   // fails closed (status line says why) instead of faking voice.
-  return h.voice.join(toString(env, game_id), toString(env, lobby_id),
-                      mic_permission == JNI_TRUE)
+  return h.voice.join(game, lobby, mic_permission == JNI_TRUE)
              ? JNI_TRUE
              : JNI_FALSE;
 }

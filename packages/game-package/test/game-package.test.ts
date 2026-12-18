@@ -180,3 +180,29 @@ test("garbage input parses to a report, not an exception", async () => {
   assert.equal(parsed.manifest, null);
   assert.ok(parsed.report.errors.length > 0);
 });
+
+test("native v2: claimed signature section / unknown flags fail closed", async () => {
+  const { convertScenePackage, parseNativePackage } =
+    await import("../src/native.ts");
+  const enc = new TextEncoder();
+  const built = await convertScenePackage({
+    gameIdHint: "demo",
+    legacyManifest: {
+      id: "demo", title: "Demo", version: "1.0.0", maxPlayers: 4,
+      entryScene: "scene.json",
+    },
+    legacyManifestBytes: enc.encode("{}"),
+    sceneBytes: enc.encode(JSON.stringify({ format: "3d", objects: [{}] })),
+    extraFiles: new Map(),
+  });
+  assert.equal((await parseNativePackage(built.bytes)).ok, true);
+  // Flip flags bit0 (signature section present). The section is
+  // reserved/unverified in v2.0, so this must not verify ok even
+  // though every hash the parser checks would otherwise be recomputed
+  // by an attacker who rebuilds the container.
+  const claimed = new Uint8Array(built.bytes);
+  claimed[12] |= 0b01;
+  const parsed = await parseNativePackage(claimed);
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.report.errors.some((e) => /signature/.test(e.message)));
+});

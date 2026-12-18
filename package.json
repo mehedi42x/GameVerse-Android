@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test apps/android/test/*.test.ts packages/shared-types/test/*.test.ts packages/game-runtime/test/*.test.ts packages/asset-manager/test/*.test.ts packages/game-package/test/game-package.test.ts packages/game-sdk/test/*.test.ts engine/*/test/*.test.ts",
-    "typecheck": "tsc -p packages/shared-types/tsconfig.json && tsc -p packages/game-runtime/tsconfig.json && tsc -p packages/asset-manager/tsconfig.json && tsc -p packages/game-package/tsconfig.json && tsc -p packages/game-sdk/tsconfig.json && tsc -p apps/android/tsconfig.json && tsc -p engine/tsconfig.json",
+    "test": "node --test packages/shared-types/test/*.test.ts packages/game-runtime/test/*.test.ts packages/asset-manager/test/*.test.ts packages/game-package/test/game-package.test.ts packages/game-sdk/test/*.test.ts engine/*/test/*.test.ts",
+    "typecheck": "tsc -p packages/shared-types/tsconfig.json && tsc -p packages/game-runtime/tsconfig.json && tsc -p packages/asset-manager/tsconfig.json && tsc -p packages/game-package/tsconfig.json && tsc -p packages/game-sdk/tsconfig.json && tsc -p engine/tsconfig.json",
     "test:games": "node --test packages/game-package/test/native-package.test.ts"
   },
   "devDependencies": {

@@ -11,12 +11,12 @@ import org.json.JSONObject
  * signature="null" and failed the 64-hex format gate with "Package
  * signature malformed" even though the Ed25519 signature was valid.
  */
-fun JSONObject.optStringOrNull(name: String): String? =
-    if (!has(name) || isNull(name)) null else optString(name).ifEmpty { null }
+fun JSONObject.optStringOrNull(name: String): String? = if (!has(name) || isNull(name)) null else optString(name).ifEmpty { null }
 
 /** Result wrapper: backend errors are `{ ok:false, error:"..." }`. */
 sealed interface ApiResult<out T> {
     data class Ok<T>(val value: T) : ApiResult<T>
+
     data class Err(
         val message: String,
         val httpStatus: Int = 0,
@@ -38,17 +38,18 @@ data class User(
     val bio: String?,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): User = User(
-            id = o.optString("id"),
-            username = o.optString("username"),
-            email = o.optString("email"),
-            avatarUrl = o.optStringOrNull("avatarUrl"),
-            characterType = o.optString("characterType").takeIf { it == "boy" || it == "girl" } ?: "boy",
-            developerEnabled = o.optBoolean("developerEnabled"),
-            isAdmin = o.optBoolean("isAdmin"),
-            displayName = o.optStringOrNull("displayName"),
-            bio = o.optStringOrNull("bio"),
-        )
+        fun fromJson(o: JSONObject): User =
+            User(
+                id = o.optString("id"),
+                username = o.optString("username"),
+                email = o.optString("email"),
+                avatarUrl = o.optStringOrNull("avatarUrl"),
+                characterType = o.optString("characterType").takeIf { it == "boy" || it == "girl" } ?: "boy",
+                developerEnabled = o.optBoolean("developerEnabled"),
+                isAdmin = o.optBoolean("isAdmin"),
+                displayName = o.optStringOrNull("displayName"),
+                bio = o.optStringOrNull("bio"),
+            )
     }
 }
 
@@ -70,24 +71,29 @@ data class Game(
     val ratingCount: Int,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): Game = Game(
-            id = o.optString("id"),
-            developerId = o.optString("developer_id"),
-            developerUsername = o.optString("developer_username"),
-            title = o.optString("title"),
-            description = o.optString("description"),
-            category = o.optString("category", "adventure"),
-            thumbnailUrl = o.optStringOrNull("thumbnail_url"),
-            status = o.optString("status"),
-            maxPlayers = o.optInt("max_players", 1),
-            playCount = o.optLong("play_count"),
-            currentVersion = o.optStringOrNull("current_version"),
-            offlineSupported = o.optInt("offline_supported", 0) != 0,
-            // optDouble() returns NaN for a missing key; never surface NaN.
-            ratingAvg = if (!o.has("rating_avg") || o.isNull("rating_avg")) null
-                else o.optDouble("rating_avg").takeIf { it.isFinite() },
-            ratingCount = o.optInt("rating_count"),
-        )
+        fun fromJson(o: JSONObject): Game =
+            Game(
+                id = o.optString("id"),
+                developerId = o.optString("developer_id"),
+                developerUsername = o.optString("developer_username"),
+                title = o.optString("title"),
+                description = o.optString("description"),
+                category = o.optString("category", "adventure"),
+                thumbnailUrl = o.optStringOrNull("thumbnail_url"),
+                status = o.optString("status"),
+                maxPlayers = o.optInt("max_players", 1),
+                playCount = o.optLong("play_count"),
+                currentVersion = o.optStringOrNull("current_version"),
+                offlineSupported = o.optInt("offline_supported", 0) != 0,
+                // optDouble() returns NaN for a missing key; never surface NaN.
+                ratingAvg =
+                    if (!o.has("rating_avg") || o.isNull("rating_avg")) {
+                        null
+                    } else {
+                        o.optDouble("rating_avg").takeIf { it.isFinite() }
+                    },
+                ratingCount = o.optInt("rating_count"),
+            )
     }
 }
 
@@ -123,24 +129,29 @@ data class PackageManifest(
      * until v2 publishing lands (docs/NATIVE_PACKAGE_MIGRATION.md).
      */
     val formatVersion: Int = 1,
+    /** Raw `delta` block JSON when backend advertises a delta update;
+     *  parsed by DeltaManifest.fromJson. Null today -> full download. */
+    val deltaJson: String? = null,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): PackageManifest = PackageManifest(
-            gameId = o.optString("gameId"),
-            name = o.optString("name"),
-            packageVersion = o.optString("packageVersion"),
-            engineVersion = o.optString("engineVersion"),
-            minimumRuntimeVersion = o.optString("minimumRuntimeVersion"),
-            entryScene = o.optString("entryScene", "scenes/main.scene"),
-            packageSize = o.optLong("packageSize"),
-            contentHash = o.optStringOrNull("contentHash"),
-            signature = o.optStringOrNull("signature"),
-            signatureEd25519 = o.optStringOrNull("signatureEd25519"),
-            signaturePublicKeyHex = o.optStringOrNull("signaturePublicKeyHex"),
-            offlineSupported = o.optBoolean("offlineSupported"),
-            downloadUrl = o.optString("downloadUrl"),
-            formatVersion = o.optInt("formatVersion", 1),
-        )
+        fun fromJson(o: JSONObject): PackageManifest =
+            PackageManifest(
+                gameId = o.optString("gameId"),
+                name = o.optString("name"),
+                packageVersion = o.optString("packageVersion"),
+                engineVersion = o.optString("engineVersion"),
+                minimumRuntimeVersion = o.optString("minimumRuntimeVersion"),
+                entryScene = o.optString("entryScene", "scenes/main.scene"),
+                packageSize = o.optLong("packageSize"),
+                contentHash = o.optStringOrNull("contentHash"),
+                signature = o.optStringOrNull("signature"),
+                signatureEd25519 = o.optStringOrNull("signatureEd25519"),
+                signaturePublicKeyHex = o.optStringOrNull("signaturePublicKeyHex"),
+                offlineSupported = o.optBoolean("offlineSupported"),
+                downloadUrl = o.optString("downloadUrl"),
+                formatVersion = o.optInt("formatVersion", 1),
+                deltaJson = o.optJSONObject("delta")?.toString(),
+            )
     }
 }
 
@@ -153,13 +164,14 @@ data class FriendEntry(
     val inGameTitle: String?,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): FriendEntry = FriendEntry(
-            id = o.optString("id"),
-            username = o.optString("username"),
-            character = o.optString("character").takeIf { it == "boy" || it == "girl" } ?: "boy",
-            online = o.optBoolean("online"),
-            inGameTitle = o.optJSONObject("inGame")?.optStringOrNull("title"),
-        )
+        fun fromJson(o: JSONObject): FriendEntry =
+            FriendEntry(
+                id = o.optString("id"),
+                username = o.optString("username"),
+                character = o.optString("character").takeIf { it == "boy" || it == "girl" } ?: "boy",
+                online = o.optBoolean("online"),
+                inGameTitle = o.optJSONObject("inGame")?.optStringOrNull("title"),
+            )
     }
 }
 
@@ -177,12 +189,13 @@ data class UserSearchResult(
     val relation: String, // none | friends | blocked | outgoing | incoming
 ) {
     companion object {
-        fun fromJson(o: JSONObject): UserSearchResult = UserSearchResult(
-            id = o.optString("id"),
-            username = o.optString("username"),
-            character = o.optString("character").takeIf { it == "boy" || it == "girl" } ?: "boy",
-            relation = o.optString("relation", "none"),
-        )
+        fun fromJson(o: JSONObject): UserSearchResult =
+            UserSearchResult(
+                id = o.optString("id"),
+                username = o.optString("username"),
+                character = o.optString("character").takeIf { it == "boy" || it == "girl" } ?: "boy",
+                relation = o.optString("relation", "none"),
+            )
     }
 }
 
@@ -197,15 +210,16 @@ data class InstalledGame(
     val packageSize: Long?,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): InstalledGame = InstalledGame(
-            gameId = o.optString("gameId"),
-            title = o.optString("title"),
-            gameStatus = o.optString("gameStatus"),
-            version = o.optString("version"),
-            currentVersion = o.optStringOrNull("currentVersion"),
-            updateAvailable = o.optBoolean("updateAvailable"),
-            packageSize = if (o.isNull("packageSize")) null else o.optLong("packageSize"),
-        )
+        fun fromJson(o: JSONObject): InstalledGame =
+            InstalledGame(
+                gameId = o.optString("gameId"),
+                title = o.optString("title"),
+                gameStatus = o.optString("gameStatus"),
+                version = o.optString("version"),
+                currentVersion = o.optStringOrNull("currentVersion"),
+                updateAvailable = o.optBoolean("updateAvailable"),
+                packageSize = if (o.isNull("packageSize")) null else o.optLong("packageSize"),
+            )
     }
 }
 
@@ -230,19 +244,21 @@ data class GvNotification(
     val gameId: String?,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): GvNotification = GvNotification(
-            id = o.optString("id"),
-            type = o.optString("type"),
-            title = o.optString("title"),
-            body = o.optString("body"),
-            actorId = o.optStringOrNull("actorId"),
-            isRead = o.optBoolean("isRead"),
-            readAt = o.optStringOrNull("readAt"),
-            createdAt = o.optStringOrNull("createdAt"),
-            gameId = o.optJSONObject("data")?.let {
-                it.optStringOrNull("gameId") ?: it.optStringOrNull("game_id")
-            },
-        )
+        fun fromJson(o: JSONObject): GvNotification =
+            GvNotification(
+                id = o.optString("id"),
+                type = o.optString("type"),
+                title = o.optString("title"),
+                body = o.optString("body"),
+                actorId = o.optStringOrNull("actorId"),
+                isRead = o.optBoolean("isRead"),
+                readAt = o.optStringOrNull("readAt"),
+                createdAt = o.optStringOrNull("createdAt"),
+                gameId =
+                    o.optJSONObject("data")?.let {
+                        it.optStringOrNull("gameId") ?: it.optStringOrNull("game_id")
+                    },
+            )
     }
 }
 
@@ -270,15 +286,16 @@ data class GvTransaction(
     val createdAt: String?,
 ) {
     companion object {
-        fun fromJson(o: JSONObject): GvTransaction = GvTransaction(
-            id = o.optString("id"),
-            kind = o.optString("kind"),
-            amount = o.optLong("amount"),
-            balanceAfter = o.optLong("balance_after"),
-            referenceType = o.optStringOrNull("reference_type"),
-            referenceId = o.optStringOrNull("reference_id"),
-            createdAt = o.optStringOrNull("created_at"),
-        )
+        fun fromJson(o: JSONObject): GvTransaction =
+            GvTransaction(
+                id = o.optString("id"),
+                kind = o.optString("kind"),
+                amount = o.optLong("amount"),
+                balanceAfter = o.optLong("balance_after"),
+                referenceType = o.optStringOrNull("reference_type"),
+                referenceId = o.optStringOrNull("reference_id"),
+                createdAt = o.optStringOrNull("created_at"),
+            )
     }
 }
 

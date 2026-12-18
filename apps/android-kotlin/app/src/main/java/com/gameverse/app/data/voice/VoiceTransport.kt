@@ -28,22 +28,50 @@ interface VoiceTransport {
     val available: Boolean
 
     /** Start media for exactly this game+lobby. False = not joined. */
-    fun join(gameId: String, lobbyId: String): Boolean
+    fun join(
+        gameId: String,
+        lobbyId: String
+    ): Boolean
 
     fun leave()
+
     fun setMicMuted(muted: Boolean)
-    fun setPeerVolume(userId: String, volume: Float)
+
+    fun setPeerVolume(
+        userId: String,
+        volume: Float
+    )
+
     fun dropPeer(userId: String)
 }
 
 /** Fail-closed transport until a WebRTC stack is bundled. */
 object UnavailableVoiceTransport : VoiceTransport {
     override val available: Boolean = false
-    override fun join(gameId: String, lobbyId: String): Boolean = false
-    override fun leave() {}
-    override fun setMicMuted(muted: Boolean) {}
-    override fun setPeerVolume(userId: String, volume: Float) {}
-    override fun dropPeer(userId: String) {}
+
+    override fun join(
+        gameId: String,
+        lobbyId: String
+    ): Boolean = false
+
+    override fun leave() {
+        Unit
+    }
+
+    override fun setMicMuted(muted: Boolean) {
+        Unit
+    }
+
+    override fun setPeerVolume(
+        userId: String,
+        volume: Float
+    ) {
+        Unit
+    }
+
+    override fun dropPeer(userId: String) {
+        Unit
+    }
 }
 
 /**
@@ -66,8 +94,10 @@ class VoiceSignaling(
         muted: Boolean,
     ): ApiResult<Unit> = api.voicePresence(token, gameId, lobbyId, x, y, z, muted)
 
-    fun nearby(gameId: String, lobbyId: String): ApiResult<List<VoiceNearbyPeer>> =
-        api.voiceNearby(token, gameId, lobbyId)
+    fun nearby(
+        gameId: String,
+        lobbyId: String
+    ): ApiResult<List<VoiceNearbyPeer>> = api.voiceNearby(token, gameId, lobbyId)
 
     fun signal(
         gameId: String,
@@ -77,9 +107,13 @@ class VoiceSignaling(
         payload: JSONObject,
     ): ApiResult<Unit> = api.voiceSignal(token, gameId, lobbyId, toUser, type, payload)
 
-    fun pollSignals(gameId: String, lobbyId: String): ApiResult<List<VoiceSignal>> =
-        api.voicePollSignals(token, gameId, lobbyId)
+    fun pollSignals(
+        gameId: String,
+        lobbyId: String
+    ): ApiResult<List<VoiceSignal>> = api.voicePollSignals(token, gameId, lobbyId)
 
-    fun leave(gameId: String, lobbyId: String): ApiResult<Unit> =
-        api.voiceLeave(token, gameId, lobbyId)
+    fun leave(
+        gameId: String,
+        lobbyId: String
+    ): ApiResult<Unit> = api.voiceLeave(token, gameId, lobbyId)
 }

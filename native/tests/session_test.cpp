@@ -6,8 +6,8 @@
 // Optional argv: real files to verify by extension --
 //   gv_session_tests games/farmverse/scene.json
 //     games/parkour-adventure/scene.json
-//     apps/android/www/assets/boy-rigged.gvchar \
-//     apps/android/www/assets/girl-rigged.gvchar /tmp/x.gvpkg
+//     apps/android-kotlin/app/src/main/assets/boy-rigged.gvchar \
+//     apps/android-kotlin/app/src/main/assets/girl-rigged.gvchar /tmp/x.gvpkg
 // Always-on checks (not assert): a failure prints and exits nonzero
 // even in release builds.
 #include <cmath>
@@ -250,7 +250,7 @@ void testCharacterSession() {
   check(s6.camera().yaw < yaw0, "camera drag yaws");
 
   // Draw list: far box culled by area at High, included at Ultra? No:
-  // 500 m is beyond Ultra 326 too -- culled at every tier, near kept.
+  // 500 m box: culled at High (400 m load radius), near kept.
   auto dl = s6.drawList();
   check(dl.totalBoxes == 3 && dl.boxes.size() == 2 && dl.culledByArea == 1,
         "area streaming culls far box, keeps near full detail");

@@ -34,10 +34,11 @@ object GvPkg {
         val hasSignatureSection: Boolean get() = flags and 0b01 != 0
     }
 
-    fun isNativePackage(bytes: ByteArray): Boolean =
-        bytes.size >= MAGIC.size && MAGIC.indices.all { bytes[it] == MAGIC[it] }
+    fun isNativePackage(bytes: ByteArray): Boolean = bytes.size >= MAGIC.size && MAGIC.indices.all { bytes[it] == MAGIC[it] }
 
     /** Parse + bounds-check the header of an in-memory container. */
+    // detekt: Guard-clause header bounds validation.
+    @Suppress("ReturnCount")
     fun parseHeader(bytes: ByteArray): Header? {
         if (!isNativePackage(bytes) || bytes.size < HEADER_SIZE + TRAILER_SIZE) return null
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -61,6 +62,8 @@ object GvPkg {
     }
 
     /** Header check without loading a whole (up to ~128 MB) package. */
+    // detekt: Guard-clause header bounds validation.
+    @Suppress("ReturnCount")
     fun parseHeader(file: File): Header? {
         if (!file.isFile || file.length() < HEADER_SIZE + TRAILER_SIZE) return null
         return try {

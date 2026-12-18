@@ -63,27 +63,25 @@ void testSceneMesh() {
   auto mesh = gv::render::buildSceneMesh(boxes, &skipped);
   check(skipped == 1, "degenerate box skipped");
   check(mesh.boxes == 4, "4 boxes merged");
-  check(mesh.batches.size() == 3, "batched by texture (grass/wood/none)");
-  check(mesh.vertices.size() == 4 * 24, "24 verts per box");
-  check(mesh.indices.size() == 4 * 36, "36 indices per box");
+  check(mesh.instanceBatches.size() == 3, "instanced batches by texture (grass/wood/none)");
+  check(mesh.instances.size() == 4 && mesh.vertices.empty(), "plain boxes instanced, no merged verts");
+  check(mesh.indices.empty(), "instanced boxes need no merged indices");
   std::uint32_t total = 0;
-  for (auto& b : mesh.batches) {
-    total += b.indexCount;
-    check(b.indexCount % 36 == 0, "batch index count multiple of box");
-  }
-  check(total == mesh.indices.size(), "batches cover all indices");
+  for (auto& b : mesh.instanceBatches) total += b.instanceCount;
+  check(total == mesh.instances.size(), "instance batches cover all instances");
+  check(mesh.instances[0].size[0] == 40.f, "instance carries size (uv scale in shader)");
   for (auto idx : mesh.indices)
     check(idx < mesh.vertices.size(), "index in range");
   // Top face of the 40 m platform tiles UV 0..40 (1 tile/metre).
-  float maxU = 0;
-  for (auto& v : mesh.vertices) maxU = std::max(maxU, v.uv[0]);
-  check(near(maxU, 40.f, 0.01f), "UV tiles per metre");
+  // UV tiles per metre via shader uvScale = face size (40 m top).
+  check(near(mesh.instances[0].size[2], 40.f, 0.01f), "UV tiles per metre");
   // Rotated box: vertices stay within its circumscribed radius.
   // (wood batch is second; just check all finite + normals unit)
   for (auto& v : mesh.vertices) {
     check(std::isfinite(v.pos[0] + v.pos[1] + v.pos[2]), "finite pos");
-    float nl = std::hypot(v.normal[0], v.normal[1], v.normal[2]);
-    check(near(nl, 1.f, 1e-3f), "unit normal");
+    float nl = std::hypot(v.normal[0] / 127.f, v.normal[1] / 127.f,
+                          v.normal[2] / 127.f);
+    check(near(nl, 1.f, 0.02f), "unit normal (packed SNORM)");
   }
   // Camera VP: point in front of camera lands inside NDC, behind not.
   gv::OrbitCamera cam;
@@ -195,7 +193,7 @@ void testSessionDrawListTexture() {
   }
   check(sawGrass && sawWood, "draw list carries declared textures");
   auto mesh = gv::render::buildSceneMesh(gv::render::renderBoxes(dl));
-  check(mesh.batches.size() == 2, "session mesh 2 texture batches");
+  check(mesh.instanceBatches.size() == 2, "session mesh 2 texture batches");
   check(session.poseBlend() >= 0 && session.poseBlend() <= 1,
         "pose blend in range");
 }

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.MotionEvent
+import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.gameverse.app.nativebridge.NativeRuntime
@@ -15,19 +16,21 @@ import com.gameverse.app.nativebridge.NativeRuntime
  * input to JNI (normalised coordinates; interpretation lives in
  * native input_state.hpp).
  *
- * Honest fallback: when Vulkan is unavailable/errored, [drawFallback]
+ * Honest fallback: when Vulkan is unavailable, [drawFallback]
  * paints a CPU frame on the same surface saying why, instead of a
  * black screen that looks like a hang. It never imitates gameplay.
+ * The way out it names matches the real HUD: Settings gear
+ * top-right, then the Exit icon in the settings panel header
+ * (there is no standalone close button on the gameplay screen).
  */
 class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
-
     /** Notified (UI thread) when the surface appears/disappears. */
     var onSurfaceReady: (() -> Unit)? = null
     var onSurfaceGone: (() -> Unit)? = null
 
     /**
-     * Camera drag from touches starting on the right half (the left
-     * half belongs to the engine joystick/buttons): normalised
+     * Camera drag from touches starting right of 45% width (the left
+     * side belongs to the engine joystick/buttons): normalised
      * dx/dy deltas for the native session camera.
      */
     var onCameraDrag: ((Float, Float) -> Unit)? = null
@@ -58,12 +61,29 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
         // surfaceChanged once a real size is known.
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+    override fun surfaceChanged(
+        holder: SurfaceHolder,
+        format: Int,
+        width: Int,
+        height: Int
+    ) {
         if (width <= 0 || height <= 0) return
         if (!attached) {
-            attached = true
-            NativeRuntime.attachSurface(holder.surface)
-            onSurfaceReady?.invoke()
+            // Only mark attached on success: a failed attach (no
+            // usable Vulkan device/queue) retries on the next
+            // surfaceChanged instead of being forgotten, and
+            // onSurfaceReady must not claim a live renderer. The
+            // frame loop sees DRAW_UNAVAILABLE meanwhile and paints
+            // the honest fallback with the native reason.
+            attached = NativeRuntime.attachSurface(holder.surface)
+            if (attached) {
+                onSurfaceReady?.invoke()
+            } else {
+                Log.w(
+                    TAG,
+                    "attachSurface failed: ${NativeRuntime.rendererStatus()}",
+                )
+            }
         }
         NativeRuntime.surfaceChanged(width, height)
     }
@@ -105,7 +125,11 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
         return true
     }
 
-    private fun trackCameraPointer(event: MotionEvent, index: Int, action: Int) {
+    private fun trackCameraPointer(
+        event: MotionEvent,
+        index: Int,
+        action: Int
+    ) {
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (cameraPointerId == -1 && event.getX(index) > width * 0.45f) {
@@ -145,7 +169,10 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
      * status reason. Called from the frame loop (throttled there)
      * only while the renderer reports unavailable/error.
      */
-    fun drawFallback(title: String, reason: String) {
+    fun drawFallback(
+        title: String,
+        reason: String
+    ) {
         if (!surfaceAlive) return
         var canvas: Canvas? = null
         try {
@@ -171,7 +198,7 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
             }
             canvas.drawText(reason, w / 2f, h * 0.60f, fallbackPaint)
             fallbackPaint.textSize = h * 0.034f
-            canvas.drawText("Tap ✕ (top right) to go back", w / 2f, h * 0.70f, fallbackPaint)
+            canvas.drawText("Tap Settings (top right), then Exit, to go back", w / 2f, h * 0.70f, fallbackPaint)
         } catch (e: Exception) {
             // Surface went away mid-draw; next frame retries or the
             // surfaceDestroyed callback stops the loop.
@@ -184,5 +211,9 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
                 }
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "GameSurfaceView"
     }
 }

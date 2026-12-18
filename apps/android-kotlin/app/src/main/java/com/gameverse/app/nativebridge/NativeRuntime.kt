@@ -1,5 +1,6 @@
 package com.gameverse.app.nativebridge
 
+import android.util.Log
 import android.view.Surface
 
 /**
@@ -26,7 +27,6 @@ import android.view.Surface
  * - server-authoritative multiplayer, proximity-only voice.
  */
 object NativeRuntime {
-
     /** drawFrame result codes, mirrored from VulkanRenderer (C++). */
     const val DRAW_OK = 0
     const val DRAW_NOT_READY = 1
@@ -44,12 +44,21 @@ object NativeRuntime {
     const val AXIS_TRIGGER_R = 7
 
     /** True only if libgv_runtime.so loaded. False in plain JVM/unit runs. */
-    val isLibraryLoaded: Boolean = try {
-        System.loadLibrary("gv_runtime")
-        true
-    } catch (e: UnsatisfiedLinkError) {
-        false
-    }
+    val isLibraryLoaded: Boolean =
+        try {
+            System.loadLibrary("gv_runtime")
+            true
+        } catch (e: UnsatisfiedLinkError) {
+            // Never silent: a missing/ABI-mismatched .so otherwise looks
+            // like every native call quietly returning false.
+            Log.e(TAG, "libgv_runtime.so failed to load", e)
+            false
+        } catch (e: SecurityException) {
+            Log.e(TAG, "libgv_runtime.so load blocked", e)
+            false
+        }
+
+    private const val TAG = "NativeRuntime"
 
     /**
      * Arm native crash breadcrumbs + signal handler writing to
@@ -61,8 +70,18 @@ object NativeRuntime {
         if (isLibraryLoaded) nativeSetCrashLogPath(path)
     }
 
-    fun version(): String =
-        if (isLibraryLoaded) nativeVersion() else "native runtime not bundled"
+    /**
+     * Disk path (app cache dir) for the persisted VkPipelineCache
+     * blob. Call before the game surface attaches; native validates
+     * the blob header against the device/driver before using it and
+     * rewrites it after pipeline creation, so shader-compile
+     * stutter happens once per driver/app version, not per launch.
+     */
+    fun setPipelineCachePath(path: String) {
+        if (isLibraryLoaded) nativeSetPipelineCachePath(path)
+    }
+
+    fun version(): String = if (isLibraryLoaded) nativeVersion() else "native runtime not bundled"
 
     /**
      * Loads a downloaded package into the native session + kernel
@@ -71,8 +90,11 @@ object NativeRuntime {
      * the game started. Empty [packagePath] is the Settings
      * native-host test entry (no session, MVP scene).
      */
-    fun launchGame(packagePath: String, entryScene: String, characterType: String): Boolean =
-        isLibraryLoaded && nativeLaunchGame(packagePath, entryScene, characterType)
+    fun launchGame(
+        packagePath: String,
+        entryScene: String,
+        characterType: String
+    ): Boolean = isLibraryLoaded && nativeLaunchGame(packagePath, entryScene, characterType)
 
     /**
      * Structural verification of a native .gvpkg v2 container in C++
@@ -80,8 +102,7 @@ object NativeRuntime {
      * verification against the server manifest happens in the download
      * client before this is ever called.
      */
-    fun verifyNativePackage(packagePath: String): Boolean =
-        isLibraryLoaded && nativeVerifyPackage(packagePath)
+    fun verifyNativePackage(packagePath: String): Boolean = isLibraryLoaded && nativeVerifyPackage(packagePath)
 
     /**
      * True when libvulkan is present and reports an instance version.
@@ -94,42 +115,54 @@ object NativeRuntime {
     // ---- surface / rendering (GameActivity + GameSurfaceView) ----
 
     /** Attach the renderer to a Surface. True only if Vulkan is ready. */
-    fun attachSurface(surface: Surface): Boolean =
-        isLibraryLoaded && nativeAttachSurface(surface)
+    fun attachSurface(surface: Surface): Boolean = isLibraryLoaded && nativeAttachSurface(surface)
 
     fun detachSurface() {
         if (isLibraryLoaded) nativeDetachSurface()
     }
 
-    fun surfaceChanged(width: Int, height: Int) {
+    fun surfaceChanged(
+        width: Int,
+        height: Int
+    ) {
         if (isLibraryLoaded) nativeSurfaceChanged(width, height)
     }
 
     /** Render+present one frame. Returns a DRAW_* code. */
-    fun renderFrame(dtSeconds: Float): Int =
-        if (isLibraryLoaded) nativeRenderFrame(dtSeconds) else DRAW_UNAVAILABLE
+    fun renderFrame(dtSeconds: Float): Int = if (isLibraryLoaded) nativeRenderFrame(dtSeconds) else DRAW_UNAVAILABLE
 
-    fun rendererStatus(): String =
-        if (isLibraryLoaded) nativeRendererStatus() else "native runtime not bundled"
+    fun rendererStatus(): String = if (isLibraryLoaded) nativeRendererStatus() else "native runtime not bundled"
 
     // ---- input (forwarded by GameSurfaceView / GameActivity) ----
 
     /** x/y normalised 0..1. Action = MotionEvent masked action. */
-    fun onTouch(action: Int, pointerId: Int, x: Float, y: Float, pressure: Float, eventTimeMs: Long) {
+    fun onTouch(
+        action: Int,
+        pointerId: Int,
+        x: Float,
+        y: Float,
+        pressure: Float,
+        eventTimeMs: Long
+    ) {
         if (isLibraryLoaded) nativeOnTouch(action, pointerId, x, y, pressure, eventTimeMs)
     }
 
     /** True when the keycode mapped to a logical gamepad button. */
-    fun onKey(keyCode: Int, action: Int, repeatCount: Int): Boolean =
-        isLibraryLoaded && nativeOnKey(keyCode, action, repeatCount)
+    fun onKey(
+        keyCode: Int,
+        action: Int,
+        repeatCount: Int
+    ): Boolean = isLibraryLoaded && nativeOnKey(keyCode, action, repeatCount)
 
     /** axisIndex is one of the AXIS_* constants. */
-    fun onAxis(axisIndex: Int, value: Float) {
+    fun onAxis(
+        axisIndex: Int,
+        value: Float
+    ) {
         if (isLibraryLoaded) nativeOnAxis(axisIndex, value)
     }
 
-    fun inputStatus(): String =
-        if (isLibraryLoaded) nativeInputStatus() else "input: native runtime not bundled"
+    fun inputStatus(): String = if (isLibraryLoaded) nativeInputStatus() else "input: native runtime not bundled"
 
     // ---- audio (AAudio; unavailable before API 26) ----
 
@@ -139,12 +172,14 @@ object NativeRuntime {
         if (isLibraryLoaded) nativeAudioStop()
     }
 
-    fun audioStatus(): String =
-        if (isLibraryLoaded) nativeAudioStatus() else "audio: native runtime not bundled"
+    fun audioStatus(): String = if (isLibraryLoaded) nativeAudioStatus() else "audio: native runtime not bundled"
 
     /** Sine test tone mixed over game audio; false if stream closed. */
-    fun playTone(frequencyHz: Float, durationMs: Int, gain: Float): Boolean =
-        isLibraryLoaded && nativePlayTone(frequencyHz, durationMs, gain)
+    fun playTone(
+        frequencyHz: Float,
+        durationMs: Int,
+        gain: Float
+    ): Boolean = isLibraryLoaded && nativePlayTone(frequencyHz, durationMs, gain)
 
     // ---- game session / HUD / voice ----
 
@@ -193,8 +228,7 @@ object NativeRuntime {
         }
     }
 
-    fun sessionStatus(): String =
-        if (isLibraryLoaded) nativeSessionStatus() else "session: native runtime not bundled"
+    fun sessionStatus(): String = if (isLibraryLoaded) nativeSessionStatus() else "session: native runtime not bundled"
 
     /**
      * Declared HUD elements with host-resolved values as a JSON array
@@ -204,7 +238,9 @@ object NativeRuntime {
     fun hudJson(): String = if (isLibraryLoaded) nativeHudJson() else "[]"
 
     /** Extra developer-declared HUD button press (default buttons never use this). */
-    fun pressHudButton(id: String) { if (isLibraryLoaded) nativePressHudButton(id) }
+    fun pressHudButton(id: String) {
+        if (isLibraryLoaded) nativePressHudButton(id)
+    }
 
     fun playerPosition(): Triple<Double, Double, Double> {
         val pose = playerPose()
@@ -213,9 +249,83 @@ object NativeRuntime {
 
     /** Player pose for room replication: [x, y, z, facingYaw]. */
     fun playerPose(): DoubleArray {
-        if (!isLibraryLoaded) return DoubleArray(4)
-        val parts = nativePlayerPosition().split(",")
-        return DoubleArray(4) { i -> parts.getOrNull(i)?.toDoubleOrNull() ?: 0.0 }
+        val out = DoubleArray(4)
+        playerPoseInto(out)
+        return out
+    }
+
+    /**
+     * [playerPose] into a caller-owned buffer (no result allocation).
+     * The native side still returns a "x,y,z,yaw" string (changing
+     * that needs a JNI signature change in cpp), but it is parsed
+     * in place below: at 20 Hz the old split(",") + substring +
+     * toDoubleOrNull path allocated a list, 4 substrings and boxed
+     * doubles every tick.
+     */
+    fun playerPoseInto(out: DoubleArray) {
+        require(out.size >= 4) { "playerPoseInto needs room for 4 doubles" }
+        out[0] = 0.0
+        out[1] = 0.0
+        out[2] = 0.0
+        out[3] = 0.0
+        if (!isLibraryLoaded) return
+        val text = nativePlayerPosition()
+        var field = 0
+        var i = 0
+        val n = text.length
+        while (field < 4 && i < n) {
+            // Parse one signed decimal (native snprintf "%.3f" form;
+            // exponent tolerated, nan/inf parse as 0).
+            var sign = 1.0
+            if (text[i] == '-') {
+                sign = -1.0
+                i++
+            } else if (text[i] == '+') {
+                i++
+            }
+            var value = 0.0
+            var digits = 0
+            while (i < n && text[i] in '0'..'9') {
+                value = value * 10.0 + (text[i] - '0')
+                i++
+                digits++
+            }
+            if (i < n && text[i] == '.') {
+                i++
+                var place = 0.1
+                while (i < n && text[i] in '0'..'9') {
+                    value += (text[i] - '0') * place
+                    place /= 10.0
+                    i++
+                    digits++
+                }
+            }
+            if (digits > 0 && i < n && (text[i] == 'e' || text[i] == 'E')) {
+                var j = i + 1
+                var expSign = 1
+                if (j < n && text[j] == '-') {
+                    expSign = -1
+                    j++
+                } else if (j < n && text[j] == '+') {
+                    j++
+                }
+                var exp = 0
+                var expDigits = 0
+                while (j < n && text[j] in '0'..'9') {
+                    exp = exp * 10 + (text[j] - '0')
+                    j++
+                    expDigits++
+                }
+                if (expDigits > 0) {
+                    value *= Math.pow(10.0, (expSign * exp).toDouble())
+                    i = j
+                }
+            }
+            out[field++] = if (digits > 0) sign * value else 0.0
+            // Skip to just past the next comma.
+            while (i < n && text[i] != ',') i++
+            if (i < n) i++
+        }
     }
 
     /** Floats per remote player in [setRemotePlayers]: slot,x,y,z,yaw,state. */
@@ -232,6 +342,16 @@ object NativeRuntime {
      * posed by state; the local player must not be included.
      */
     fun setRemotePlayers(packed: FloatArray) {
+        if (packed.size % REMOTE_STRIDE != 0) {
+            // Malformed stride would shift every later player's
+            // fields; drop the update, keep the previous set.
+            Log.w(
+                TAG,
+                "setRemotePlayers: length ${packed.size} not a " +
+                    "multiple of $REMOTE_STRIDE, dropping",
+            )
+            return
+        }
         if (isLibraryLoaded) nativeSetRemotePlayers(packed)
     }
 
@@ -242,39 +362,59 @@ object NativeRuntime {
      * Bundled protected Boy/Girl asset bytes (APK assets, never from
      * a game package). True when parsed + pose-sampled natively.
      */
-    fun loadCharacter(bytes: ByteArray): Boolean =
-        isLibraryLoaded && nativeLoadCharacter(bytes)
+    fun loadCharacter(bytes: ByteArray): Boolean = isLibraryLoaded && nativeLoadCharacter(bytes)
 
     /**
      * Decoded Boy/Girl atlas texture (RGBA8, row-major) from the
      * bundled boy/girl-rigged.webp. Without it the character renders
      * with a neutral fallback atlas and native status says so.
      */
-    fun loadCharacterTexture(rgba: ByteArray, width: Int, height: Int): Boolean =
-        isLibraryLoaded && nativeLoadCharacterTexture(rgba, width, height)
+    fun loadCharacterTexture(
+        rgba: ByteArray,
+        width: Int,
+        height: Int
+    ): Boolean {
+        if (width <= 0 || height <= 0) {
+            Log.w(TAG, "loadCharacterTexture: bad size ${width}x$height")
+            return false
+        }
+        // Long math: width*height*4 overflows Int for large atlases
+        // and a wrapped size could pass a short buffer to native.
+        val expected = width.toLong() * height.toLong() * 4L
+        if (rgba.size.toLong() != expected) {
+            Log.w(
+                TAG,
+                "loadCharacterTexture: ${rgba.size} bytes, expected " +
+                    "$expected for ${width}x$height RGBA8",
+            )
+            return false
+        }
+        return isLibraryLoaded && nativeLoadCharacterTexture(rgba, width, height)
+    }
 
     /**
      * Join proximity voice for exactly this game+lobby. Fails closed
      * without mic permission or a bundled media transport (none yet):
      * false means voice is NOT live, whatever the HUD shows.
      */
-    fun voiceJoin(gameId: String, lobbyId: String, micPermission: Boolean): Boolean =
-        isLibraryLoaded && nativeVoiceJoin(gameId, lobbyId, micPermission)
+    fun voiceJoin(
+        gameId: String,
+        lobbyId: String,
+        micPermission: Boolean
+    ): Boolean = isLibraryLoaded && nativeVoiceJoin(gameId, lobbyId, micPermission)
 
     fun voiceLeave() {
         if (isLibraryLoaded) nativeVoiceLeave()
     }
 
     /** True only when joined and the mute state was applied. */
-    fun voiceSetMuted(muted: Boolean): Boolean =
-        isLibraryLoaded && nativeVoiceSetMuted(muted)
+    fun voiceSetMuted(muted: Boolean): Boolean = isLibraryLoaded && nativeVoiceSetMuted(muted)
 
     fun voiceSetSpeakerMuted(muted: Boolean) {
         if (isLibraryLoaded) nativeVoiceSetSpeakerMuted(muted)
     }
 
-    fun voiceStatus(): String =
-        if (isLibraryLoaded) nativeVoiceStatus() else "voice: native runtime not bundled"
+    fun voiceStatus(): String = if (isLibraryLoaded) nativeVoiceStatus() else "voice: native runtime not bundled"
 
     // ---- lifecycle ----
 
@@ -293,6 +433,8 @@ object NativeRuntime {
 
     @JvmStatic
     private external fun nativeSetCrashLogPath(path: String)
+
+    private external fun nativeSetPipelineCachePath(path: String)
 
     @JvmStatic
     private external fun nativeVersion(): String
@@ -317,7 +459,10 @@ object NativeRuntime {
     private external fun nativeDetachSurface()
 
     @JvmStatic
-    private external fun nativeSurfaceChanged(width: Int, height: Int)
+    private external fun nativeSurfaceChanged(
+        width: Int,
+        height: Int
+    )
 
     @JvmStatic
     private external fun nativeRenderFrame(dtSeconds: Float): Int
@@ -336,10 +481,17 @@ object NativeRuntime {
     )
 
     @JvmStatic
-    private external fun nativeOnKey(keyCode: Int, action: Int, repeatCount: Int): Boolean
+    private external fun nativeOnKey(
+        keyCode: Int,
+        action: Int,
+        repeatCount: Int
+    ): Boolean
 
     @JvmStatic
-    private external fun nativeOnAxis(axisIndex: Int, value: Float)
+    private external fun nativeOnAxis(
+        axisIndex: Int,
+        value: Float
+    )
 
     @JvmStatic
     private external fun nativeInputStatus(): String
@@ -354,7 +506,11 @@ object NativeRuntime {
     private external fun nativeAudioStatus(): String
 
     @JvmStatic
-    private external fun nativePlayTone(frequencyHz: Float, durationMs: Int, gain: Float): Boolean
+    private external fun nativePlayTone(
+        frequencyHz: Float,
+        durationMs: Int,
+        gain: Float
+    ): Boolean
 
     @JvmStatic
     private external fun nativeSetControls(
@@ -380,6 +536,7 @@ object NativeRuntime {
 
     @JvmStatic
     private external fun nativeHudJson(): String
+
     private external fun nativePressHudButton(id: String)
 
     @JvmStatic

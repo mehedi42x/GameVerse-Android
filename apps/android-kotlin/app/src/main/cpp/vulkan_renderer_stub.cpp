@@ -39,6 +39,11 @@ bool VulkanRenderer::createSceneResources(std::string&) { return false; }
 bool VulkanRenderer::uploadSceneMesh(std::string&) { return false; }
 bool VulkanRenderer::uploadCharacter(std::string&) { return false; }
 void VulkanRenderer::destroySceneGpuObjects() {}
+bool VulkanRenderer::handleDeviceLost(const char*) { return false; }
+bool VulkanRenderer::recoverDeviceLost() { return false; }
+void VulkanRenderer::teardownDeviceObjects() {}
+void VulkanRenderer::ensurePipelineCache() {}
+void VulkanRenderer::savePipelineCache() {}
 void VulkanRenderer::shutdown() {}
 std::string VulkanRenderer::status() const {
   return "Vulkan unavailable: " + status_detail_;

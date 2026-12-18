@@ -100,8 +100,8 @@ claims native gameplay is visible or playable yet.
   declared HUD chips/bars at their anchors, honest status line.
   Right-half surface drag orbits the camera.
 - Protected Boy/Girl + control-icon assets are bundled from the
-  single source tree `apps/android/www/assets` via Gradle
-  `sourceSets` (no second copy to drift); CI verifies the APK
+  Kotlin app asset tree `apps/android-kotlin/app/src/main/assets`;
+  CI verifies the APK
   carries `assets/boy-rigged.gvchar` + `girl-rigged.gvchar`.
 - Room chat popup is honest: transport not wired in the native
   host yet, no fake send.
@@ -113,8 +113,8 @@ cmake -S native -B /tmp/gv-native-build && cmake --build /tmp/gv-native-build -j
 ctest --test-dir /tmp/gv-native-build        # 12/12 passed
 ./gv_session_tests games/farmverse/scene.json \
   games/parkour-adventure/scene.json \
-  apps/android/www/assets/boy-rigged.gvchar \
-  apps/android/www/assets/girl-rigged.gvchar /tmp/gvpkg/*.gvpkg
+  apps/android-kotlin/app/src/main/assets/boy-rigged.gvchar \
+  apps/android-kotlin/app/src/main/assets/girl-rigged.gvchar /tmp/gvpkg/*.gvpkg
 # FarmVerse: 15 platforms, 904 objects, 283 solids, draw 919/919
 # Parkour: 1802 platforms, 1944 objects, 2039 solids, draw 180/3746
 # Boy 9502 verts / Girl 10108 verts, 52 joints, 6 clips, all poses skin

@@ -9,10 +9,13 @@ import {
 import type { ConvertedScenePackage } from "../src/native.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
+// Version/maxPlayers expectations are read from each game's manifest on
+// disk: conversion must carry them through losslessly, and hardcoded
+// copies here went stale on every game publish.
 const GAMES = [
-  { dir: "games/farmverse", gameId: "farmverse", version: "2.9.3", maxPlayers: 6 },
-  { dir: "games/parkour-adventure", gameId: "parkour-adventure", version: "1.2.1", maxPlayers: 20 },
-  { dir: "games/egg-heist", gameId: "egg-heist", version: "1.0.0", maxPlayers: 20 },
+  { dir: "games/farmverse", gameId: "farmverse" },
+  { dir: "games/parkour-adventure", gameId: "parkour-adventure" },
+  { dir: "games/egg-heist", gameId: "egg-heist" },
 ];
 
 async function convert(dir: string): Promise<ConvertedScenePackage> {
@@ -35,9 +38,11 @@ async function convert(dir: string): Promise<ConvertedScenePackage> {
 for (const game of GAMES) {
   test(`converts ${game.dir} losslessly and round-trips`, async () => {
     const built = await convert(game.dir);
+    const legacy = JSON.parse(
+      readFileSync(join(ROOT, game.dir, "manifest.json"), "utf8"));
     assert.equal(built.manifest.gameId, game.gameId);
-    assert.equal(built.manifest.version, game.version);
-    assert.equal(built.manifest.maxPlayers, game.maxPlayers);
+    assert.equal(built.manifest.version, legacy.version);
+    assert.equal(built.manifest.maxPlayers, legacy.maxPlayers);
     assert.equal(built.manifest.formatVersion, 2);
     assert.ok(isNativePackage(built.bytes));
     assert.deepEqual([...built.bytes.subarray(0, 8)], [...NATIVE_PACKAGE_MAGIC]);

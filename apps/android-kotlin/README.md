@@ -1,9 +1,10 @@
 # GameVerse Android (Kotlin) — Phase 7 increment
 
-Native Kotlin + Jetpack Compose shell beside the shipping Capacitor app
-(`apps/android`). **This does not replace the Capacitor APK and nothing
-here is deployed to production.** The applicationId carries a `.kotlin`
-suffix so it installs side-by-side and can never overwrite the live app.
+Native Kotlin + Jetpack Compose app — the only Android version in this
+repo (the old Capacitor app `apps/android/` was removed 2026-12-18).
+Nothing here is deployed to production without owner approval. The
+applicationId still carries a `.kotlin` suffix for now so existing
+installs/saves are not orphaned.
 
 ## What is in this increment
 
@@ -35,7 +36,7 @@ suffix so it installs side-by-side and can never overwrite the live app.
   `PackageManifest.formatVersion` (additive, defaults to 1), JNI
   `verifyNativePackage()` + Vulkan probe (`vulkanAvailable()`, dlopen,
   GLES3 fallback). CI: `.github/workflows/android-native-apk.yml`
-  (artifact only; live `apk-latest` untouched). Migration sequence:
+  (artifact only; nothing published). Migration sequence:
   `docs/NATIVE_PACKAGE_MIGRATION.md`.
 - Native host (`game/GameActivity.kt` landscape +
   `game/GameSurfaceView.kt` + `nativebridge/NativeRuntime.kt` JNI +
@@ -57,7 +58,7 @@ suffix so it installs side-by-side and can never overwrite the live app.
   the overlay/Play message say so; no gameplay is claimed. Voice
   signaling client exists (`/api/voice/*`); no WebRTC transport is
   bundled, so voice join fails closed. Boy/Girl + control-icon
-  assets bundle from `apps/android/www/assets` (single source).
+  assets bundle from `apps/android-kotlin/app/src/main/assets`.
   Without a usable Vulkan device the renderer reports why and
   Kotlin draws a CPU fallback frame (no black screen, no fake
   frames). `GV_ENABLE_VULKAN=OFF` builds the honest unavailable

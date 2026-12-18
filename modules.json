@@ -8,18 +8,6 @@
   "extractedFrom": "Gameverse (monorepo) 2026-12-17",
   "modules": [
     {
-      "dependsOn": [
-        "shared-types",
-        "game-runtime",
-        "asset-manager",
-        "game-package",
-        "ts-engine"
-      ],
-      "name": "android-app",
-      "path": "apps/android/",
-      "version": "0.1.0"
-    },
-    {
       "dependsOn": [],
       "name": "android-kotlin",
       "path": "apps/android-kotlin/",

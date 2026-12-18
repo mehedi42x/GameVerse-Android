@@ -3,7 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Proximity voice (lobby) will need this; not requested until voice lands. -->
+    <!-- Proximity voice + mic test request this at runtime only when used. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Vulkan is preferred, not required: without it the native host
@@ -22,19 +22,33 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode|density|locale"
             android:exported="true"
-            android:screenOrientation="portrait">
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.GameVerse.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share deep link, same scheme as the Capacitor app: gameverse://game/<id> -->
+            <!-- Share deep link: gameverse://game/<id> -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="gameverse" android:host="game" />
+            </intent-filter>
+            <!-- HTTPS App Link: https://gameverse-website.pages.dev/game/<id>
+                 autoVerify needs /.well-known/assetlinks.json on that host;
+                 until it is published Android shows the app chooser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="gameverse-website.pages.dev"
+                    android:pathPrefix="/game/" />
             </intent-filter>
         </activity>
 

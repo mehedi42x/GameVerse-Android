@@ -53,8 +53,11 @@ class WebRtcVoiceTransport(
     private var localTrack: AudioTrack? = null
     private var gameId: String = ""
     private var lobbyId: String = ""
+
     @Volatile private var micMuted: Boolean = true
+
     @Volatile private var speakerMuted: Boolean = false
+
     @Volatile var status: String = "voice: idle"
         private set
 
@@ -65,7 +68,10 @@ class WebRtcVoiceTransport(
     )
 
     @Synchronized
-    override fun join(gameId: String, lobbyId: String): Boolean {
+    override fun join(
+        gameId: String,
+        lobbyId: String
+    ): Boolean {
         if (gameId.isBlank() || lobbyId.isBlank()) {
             status = "voice: no lobby"
             return false
@@ -81,16 +87,18 @@ class WebRtcVoiceTransport(
             )
             val egl = EglBase.create()
             eglBase = egl
-            val builtFactory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
-                .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
-                .createPeerConnectionFactory()
+            val builtFactory =
+                PeerConnectionFactory.builder()
+                    .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+                    .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+                    .createPeerConnectionFactory()
             factory = builtFactory
             val source = builtFactory.createAudioSource(MediaConstraints())
             audioSource = source
-            localTrack = builtFactory.createAudioTrack("gameverse-mic", source).apply {
-                setEnabled(!micMuted)
-            }
+            localTrack =
+                builtFactory.createAudioTrack("gameverse-mic", source).apply {
+                    setEnabled(!micMuted)
+                }
             val scheduler = Executors.newSingleThreadScheduledExecutor()
             executor = scheduler
             scheduler.scheduleWithFixedDelay({ tick() }, 0, 1500, TimeUnit.MILLISECONDS)
@@ -138,71 +146,115 @@ class WebRtcVoiceTransport(
         }
     }
 
-    private fun createPeer(userId: String, initiator: Boolean, volume: Float): Peer? {
+    private fun createPeer(
+        userId: String,
+        initiator: Boolean,
+        volume: Float
+    ): Peer? {
         peers[userId]?.let { return it }
         val builtFactory = factory ?: return null
-        val config = PeerConnection.RTCConfiguration(
-            listOf(
-                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-                PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-            ),
-        ).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-        }
+        val config =
+            PeerConnection.RTCConfiguration(
+                listOf(
+                    PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+                    PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+                ),
+            ).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            }
         lateinit var peerRef: Peer
-        val observer = object : PeerConnection.Observer {
-            override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                if (state == PeerConnection.IceConnectionState.FAILED ||
-                    state == PeerConnection.IceConnectionState.CLOSED
-                ) dropPeer(userId)
-            }
-            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
-            override fun onIceCandidate(candidate: IceCandidate?) {
-                candidate ?: return
-                executor?.execute {
-                    signaling.signal(
-                        gameId, lobbyId, userId, "ice",
-                        JSONObject()
-                            .put("sdpMid", candidate.sdpMid)
-                            .put("sdpMLineIndex", candidate.sdpMLineIndex)
-                            .put("candidate", candidate.sdp),
-                    )
+        val observer =
+            object : PeerConnection.Observer {
+                override fun onSignalingChange(state: PeerConnection.SignalingState?) {
+                    Unit
                 }
-            }
-            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
-            override fun onAddStream(stream: MediaStream?) {
-                stream?.audioTracks?.firstOrNull()?.let { track ->
+
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                    if (state == PeerConnection.IceConnectionState.FAILED ||
+                        state == PeerConnection.IceConnectionState.CLOSED
+                    ) {
+                        dropPeer(userId)
+                    }
+                }
+
+                override fun onIceConnectionReceivingChange(receiving: Boolean) {
+                    Unit
+                }
+
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+                    Unit
+                }
+
+                override fun onIceCandidate(candidate: IceCandidate?) {
+                    candidate ?: return
+                    executor?.execute {
+                        signaling.signal(
+                            gameId,
+                            lobbyId,
+                            userId,
+                            "ice",
+                            JSONObject()
+                                .put("sdpMid", candidate.sdpMid)
+                                .put("sdpMLineIndex", candidate.sdpMLineIndex)
+                                .put("candidate", candidate.sdp),
+                        )
+                    }
+                }
+
+                override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {
+                    Unit
+                }
+
+                override fun onAddStream(stream: MediaStream?) {
+                    stream?.audioTracks?.firstOrNull()?.let { track ->
+                        peerRef.remoteTrack = track
+                        track.setVolume(if (speakerMuted) 0.0 else peerRef.volume.toDouble())
+                    }
+                }
+
+                override fun onRemoveStream(stream: MediaStream?) {
+                    Unit
+                }
+
+                override fun onDataChannel(channel: DataChannel?) {
+                    Unit
+                }
+
+                override fun onRenegotiationNeeded() {
+                    Unit
+                }
+
+                override fun onAddTrack(
+                    receiver: RtpReceiver?,
+                    streams: Array<out MediaStream>?
+                ) {
+                    val track = receiver?.track() as? AudioTrack ?: return
                     peerRef.remoteTrack = track
                     track.setVolume(if (speakerMuted) 0.0 else peerRef.volume.toDouble())
                 }
             }
-            override fun onRemoveStream(stream: MediaStream?) {}
-            override fun onDataChannel(channel: DataChannel?) {}
-            override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
-                val track = receiver?.track() as? AudioTrack ?: return
-                peerRef.remoteTrack = track
-                track.setVolume(if (speakerMuted) 0.0 else peerRef.volume.toDouble())
-            }
-        }
         val connection = builtFactory.createPeerConnection(config, observer) ?: return null
         val peer = Peer(connection, volume = volume)
         peerRef = peer
         peers[userId] = peer
         localTrack?.let { connection.addTrack(it, listOf("gameverse-voice")) }
         if (initiator) {
-            connection.createOffer(sdpObserver { description ->
-                connection.setLocalDescription(sdpObserver {}, description)
-                executor?.execute {
-                    signaling.signal(
-                        gameId, lobbyId, userId, "offer",
-                        JSONObject().put("type", "offer").put("sdp", description.description),
-                    )
-                }
-            }, MediaConstraints())
+            connection.createOffer(
+                sdpObserver { description ->
+                    connection.setLocalDescription(sdpObserver {}, description)
+                    executor?.execute {
+                        signaling.signal(
+                            gameId,
+                            lobbyId,
+                            userId,
+                            "offer",
+                            JSONObject().put("type", "offer").put("sdp", description.description),
+                        )
+                    }
+                },
+                MediaConstraints()
+            )
         }
         return peer
     }
@@ -215,15 +267,21 @@ class WebRtcVoiceTransport(
                 if (sdp.isBlank()) return
                 peer.connection.setRemoteDescription(
                     sdpObserver {
-                        peer.connection.createAnswer(sdpObserver { answer ->
-                            peer.connection.setLocalDescription(sdpObserver {}, answer)
-                            executor?.execute {
-                                signaling.signal(
-                                    gameId, lobbyId, signal.fromUser, "answer",
-                                    JSONObject().put("type", "answer").put("sdp", answer.description),
-                                )
-                            }
-                        }, MediaConstraints())
+                        peer.connection.createAnswer(
+                            sdpObserver { answer ->
+                                peer.connection.setLocalDescription(sdpObserver {}, answer)
+                                executor?.execute {
+                                    signaling.signal(
+                                        gameId,
+                                        lobbyId,
+                                        signal.fromUser,
+                                        "answer",
+                                        JSONObject().put("type", "answer").put("sdp", answer.description),
+                                    )
+                                }
+                            },
+                            MediaConstraints()
+                        )
                     },
                     SessionDescription(SessionDescription.Type.OFFER, sdp),
                 )
@@ -259,9 +317,18 @@ class WebRtcVoiceTransport(
             override fun onCreateSuccess(description: SessionDescription?) {
                 description?.let(onCreate)
             }
-            override fun onSetSuccess() {}
-            override fun onCreateFailure(error: String?) { status = "voice: SDP create failed" }
-            override fun onSetFailure(error: String?) { status = "voice: SDP set failed" }
+
+            override fun onSetSuccess() {
+                Unit
+            }
+
+            override fun onCreateFailure(error: String?) {
+                status = "voice: SDP create failed"
+            }
+
+            override fun onSetFailure(error: String?) {
+                status = "voice: SDP set failed"
+            }
         }
 
     @Synchronized
@@ -298,7 +365,10 @@ class WebRtcVoiceTransport(
         }
     }
 
-    override fun setPeerVolume(userId: String, volume: Float) {
+    override fun setPeerVolume(
+        userId: String,
+        volume: Float
+    ) {
         val peer = peers[userId] ?: return
         peer.volume = min(1f, max(0f, volume))
         peer.remoteTrack?.setVolume(if (speakerMuted) 0.0 else peer.volume.toDouble())

@@ -1,9 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Compose draws everything; this is only the pre-Compose window theme. -->
+    <!-- Compose draws everything; this is only the pre-Compose window theme.
+         Brand Deep Black #0B0D12 (GameVerse-Brand), matching GvDarkPalette.bg
+         closely enough that the splash -> first frame has no colour jump. -->
     <style name="Theme.GameVerse" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0B0620</item>
-        <item name="android:statusBarColor">#0B0620</item>
-        <item name="android:navigationBarColor">#0B0620</item>
+        <item name="android:windowBackground">#0B0D12</item>
+        <item name="android:statusBarColor">#0B0D12</item>
+        <item name="android:navigationBarColor">#0B0D12</item>
+    </style>
+
+    <!-- Android 12+ SplashScreen API via androidx.core:core-splashscreen.
+         Unprefixed attrs are the compat library's; it maps them onto the
+         android:windowSplashScreen* attrs on API 31+ and onto a compat
+         window background below that. Applied to MainActivity only (see
+         AndroidManifest); GameActivity keeps Theme.GameVerse.
+         NOTE: no windowSplashScreenAnimatedIcon yet — the project has no
+         launcher/splash drawable resource (brand logo is a bundled asset,
+         not a res/drawable), so the system falls back to the app icon.
+         Add a drawable + this attr when the launcher icon lands. -->
+    <style name="Theme.GameVerse.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0B0D12</item>
+        <item name="postSplashScreenTheme">@style/Theme.GameVerse</item>
     </style>
 </resources>

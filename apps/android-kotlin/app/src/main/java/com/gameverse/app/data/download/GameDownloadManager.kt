@@ -21,16 +21,19 @@ data class DownloadProgress(
     val totalBytes: Long,
 ) {
     val fraction: Float
-        get() = if (totalBytes > 0) {
-            (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
+        get() =
+            if (totalBytes > 0) {
+                (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
 }
 
 sealed interface DownloadResult {
     data class Success(val file: File, val version: String, val sizeBytes: Long) : DownloadResult
+
     data class Failure(val message: String) : DownloadResult
+
     data object Cancelled : DownloadResult
 }
 
@@ -56,9 +59,15 @@ interface GameDownloadManager {
      * before launch (a cached file could have been tampered with or
      * truncated after install). False when missing or unverifiable.
      */
-    fun verifyLocalPackage(gameId: String, expectedHash: String?): Boolean
+    fun verifyLocalPackage(
+        gameId: String,
+        expectedHash: String?
+    ): Boolean
+
     fun localPackageFile(gameId: String): File?
+
     fun localVersion(gameId: String): String?
+
     fun deleteLocalPackage(gameId: String)
 }
 
@@ -66,10 +75,11 @@ class HttpGameDownloadManager(
     context: Context,
     private val baseUrl: String = AppConfig.API_BASE_URL,
 ) : GameDownloadManager {
-
     private val rootDir = File(context.filesDir, "games")
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
+    // detekt: Download state machine: each guard is a distinct failure mode.
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
     override fun download(
         manifest: PackageManifest,
         token: String?,
@@ -91,22 +101,27 @@ class HttpGameDownloadManager(
                 return DownloadResult.Failure("Package signature malformed — download refused")
             }
             Log.i("GameVerse", "download stage=signature-verify")
-            verifyManifestSignature(manifest)?.let { Log.w("GameVerse", "download signature refused: " + it); return DownloadResult.Failure(it) }
-            val alreadyHave = if (partFile.exists()) partFile.length() else 0L
-            val url = resolveDownloadUrl(manifest.downloadUrl)
-                ?: return DownloadResult.Failure("Package download URL is not trusted")
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "GameVerse-Android/${AppConfig.APP_VERSION}")
-                setRequestProperty("X-GameVerse-Client", "android-kotlin")
-                // Never send the session token to a different host than the API.
-                if (token != null && sameHost(url, baseUrl)) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
-                if (alreadyHave > 0) setRequestProperty("Range", "bytes=$alreadyHave-")
+            verifyManifestSignature(manifest)?.let {
+                Log.w("GameVerse", "download signature refused: " + it)
+                return DownloadResult.Failure(it)
             }
+            val alreadyHave = if (partFile.exists()) partFile.length() else 0L
+            val url =
+                resolveDownloadUrl(manifest.downloadUrl)
+                    ?: return DownloadResult.Failure("Package download URL is not trusted")
+            connection =
+                (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "GameVerse-Android/${AppConfig.APP_VERSION}")
+                    setRequestProperty("X-GameVerse-Client", "android-kotlin")
+                    // Never send the session token to a different host than the API.
+                    if (token != null && sameHost(url, baseUrl)) {
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
+                    if (alreadyHave > 0) setRequestProperty("Range", "bytes=$alreadyHave-")
+                }
             Log.i("GameVerse", "download stage=connect url=" + url)
             val status = connection.responseCode
             Log.i("GameVerse", "download stage=http status=" + status)
@@ -126,19 +141,21 @@ class HttpGameDownloadManager(
                     )
                 }
             }
-            val headerVersion = connection.getHeaderField("x-package-version")
-                ?.ifEmpty { null }
+            val headerVersion =
+                connection.getHeaderField("x-package-version")
+                    ?.ifEmpty { null }
             if (headerVersion != null && headerVersion != manifest.packageVersion) {
                 return DownloadResult.Failure(
                     "Package version mismatch ($headerVersion != ${manifest.packageVersion})",
                 )
             }
-            val total = when {
-                manifest.packageSize > 0 -> manifest.packageSize
-                connection.contentLengthLong > 0 ->
-                    connection.contentLengthLong + if (append) alreadyHave else 0L
-                else -> 0L
-            }
+            val total =
+                when {
+                    manifest.packageSize > 0 -> manifest.packageSize
+                    connection.contentLengthLong > 0 ->
+                        connection.contentLengthLong + if (append) alreadyHave else 0L
+                    else -> 0L
+                }
             var downloaded = if (append) alreadyHave else 0L
             onProgress(DownloadProgress(manifest.gameId, downloaded, total))
 
@@ -164,8 +181,9 @@ class HttpGameDownloadManager(
                     "Package size mismatch (${partFile.length()} != ${manifest.packageSize} bytes)",
                 )
             }
-            val expectedHash = manifest.contentHash
-                ?: connection.getHeaderField("x-content-sha256")?.ifEmpty { null }
+            val expectedHash =
+                manifest.contentHash
+                    ?: connection.getHeaderField("x-content-sha256")?.ifEmpty { null }
             // Fail closed: with no hash from manifest or header there is no
             // integrity check at all, so the package is never installed.
             if (expectedHash == null || !HEX_64.matches(expectedHash)) {
@@ -215,7 +233,10 @@ class HttpGameDownloadManager(
         cancelFlags[gameId]?.set(true)
     }
 
-    override fun verifyLocalPackage(gameId: String, expectedHash: String?): Boolean {
+    override fun verifyLocalPackage(
+        gameId: String,
+        expectedHash: String?
+    ): Boolean {
         val file = localPackageFile(gameId) ?: return false
         val expected = expectedHash?.takeIf { HEX_64.matches(it) } ?: return false
         return try {
@@ -225,8 +246,7 @@ class HttpGameDownloadManager(
         }
     }
 
-    override fun localPackageFile(gameId: String): File? =
-        File(File(rootDir, sanitize(gameId)), "package.json").takeIf { it.exists() }
+    override fun localPackageFile(gameId: String): File? = File(File(rootDir, sanitize(gameId)), "package.json").takeIf { it.exists() }
 
     override fun localVersion(gameId: String): String? =
         File(File(rootDir, sanitize(gameId)), "version.txt")
@@ -244,6 +264,8 @@ class HttpGameDownloadManager(
      * key is trusted only when pinned in AppConfig; empty pinning in
      * required mode refuses every package until the owner provisions a key.
      */
+    // detekt: Guard-clause validation; early returns are the clearest form.
+    @Suppress("ReturnCount")
     private fun verifyManifestSignature(manifest: PackageManifest): String? {
         val sig = manifest.signatureEd25519
         val key = manifest.signaturePublicKeyHex
@@ -257,21 +279,24 @@ class HttpGameDownloadManager(
         if (sig == null || key == null || !HEX_128.matches(sig) || !HEX_64.matches(key)) {
             return "Package Ed25519 signature malformed — download refused"
         }
-        val pinned = AppConfig.PINNED_PACKAGE_PUBLIC_KEYS_HEX
-            .map { it.lowercase() }.toSet()
+        val pinned =
+            AppConfig.PINNED_PACKAGE_PUBLIC_KEYS_HEX
+                .map { it.lowercase() }.toSet()
         if (key.lowercase() !in pinned) {
             return "Package signing key is not pinned — download refused"
         }
-        val hash = manifest.contentHash?.lowercase()
-            ?: return "Package has no verifiable content hash — download refused"
+        val hash =
+            manifest.contentHash?.lowercase()
+                ?: return "Package has no verifiable content hash — download refused"
         if (!HEX_64.matches(hash)) {
             return "Package has no verifiable content hash — download refused"
         }
         return try {
             // Raw 32-byte Ed25519 key -> X.509 SubjectPublicKeyInfo prefix.
             val spki = hexToBytes("302a300506032b6570032100") + hexToBytes(key)
-            val publicKey = KeyFactory.getInstance("Ed25519")
-                .generatePublic(X509EncodedKeySpec(spki))
+            val publicKey =
+                KeyFactory.getInstance("Ed25519")
+                    .generatePublic(X509EncodedKeySpec(spki))
             val verifier = Signature.getInstance("Ed25519")
             verifier.initVerify(publicKey)
             verifier.update(hash.toByteArray(Charsets.UTF_8))
@@ -327,8 +352,9 @@ class HttpGameDownloadManager(
      * games directory), so dot-only and dot-leading ids are neutralised.
      */
     private fun sanitize(id: String): String {
-        val cleaned = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .trimStart('.')
+        val cleaned =
+            id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trimStart('.')
         return cleaned.ifEmpty { "unknown" }
     }
 
@@ -340,15 +366,24 @@ class HttpGameDownloadManager(
      */
     private fun resolveDownloadUrl(downloadUrl: String): String? {
         if (downloadUrl.startsWith("/")) return baseUrl.trimEnd('/') + downloadUrl
-        val parsed = try { URL(downloadUrl) } catch (e: Exception) { return null }
+        val parsed =
+            try {
+                URL(downloadUrl)
+            } catch (e: Exception) {
+                return null
+            }
         return if (parsed.protocol == "https") downloadUrl else null
     }
 
-    private fun sameHost(a: String, b: String): Boolean = try {
-        URL(a).host.equals(URL(b).host, ignoreCase = true)
-    } catch (e: Exception) {
-        false
-    }
+    private fun sameHost(
+        a: String,
+        b: String
+    ): Boolean =
+        try {
+            URL(a).host.equals(URL(b).host, ignoreCase = true)
+        } catch (e: Exception) {
+            false
+        }
 
     private companion object {
         val HEX_64 = Regex("[0-9a-fA-F]{64}")

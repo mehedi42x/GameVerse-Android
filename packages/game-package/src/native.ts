@@ -319,6 +319,15 @@ export async function parseNativePackage(
     err("format-version", `Unsupported native formatVersion ${view.getUint16(8, true)}`); return fail();
   }
   if (view.getUint16(10, true) !== HEADER_SIZE) { err("header", "Bad header size"); return fail(); }
+  // Format v2.0: only bit1 (declarations) is defined. Bit0 claims a
+  // signature section, which is reserved/unused and never verified
+  // here -- fail closed. Authenticity is the server-published
+  // manifest Ed25519 signature, checked before install.
+  const flags = view.getUint32(12, true);
+  if ((flags & ~0b10) !== 0) {
+    err("header", "Unsupported header flags (signature section reserved in v2.0)");
+    return fail();
+  }
   const sectionCount = view.getUint32(16, true);
   const totalSize = u64(24);
   const tableOffset = u64(32);
@@ -343,6 +352,13 @@ export async function parseNativePackage(
   for (let i = 0; i < sectionCount; i++) {
     const at = tableOffset + i * SECTION_ENTRY_SIZE;
     const type = view.getUint32(at, true);
+    if (type !== NativeSection.Manifest && type !== NativeSection.Declarations &&
+        type !== NativeSection.Index && type !== NativeSection.Assets) {
+      // Includes Signature (5, reserved/unverified in v2.0) and any
+      // unknown/future section type: fail closed.
+      err("sections", `Unsupported section type ${type} (signature reserved in v2.0)`);
+      continue;
+    }
     const offset = u64(at + 8);
     const length = u64(at + 16);
     if (sections.has(type)) { err("sections", `Duplicate section type ${type}`); continue; }

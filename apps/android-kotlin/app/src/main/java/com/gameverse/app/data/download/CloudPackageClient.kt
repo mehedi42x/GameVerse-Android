@@ -37,7 +37,10 @@ interface CloudPackageClient {
     fun cancel(gameId: String)
 
     /** Re-verify the installed package before launch; false = re-download. */
-    fun verifyInstalled(gameId: String, expectedHash: String?): Boolean
+    fun verifyInstalled(
+        gameId: String,
+        expectedHash: String?
+    ): Boolean
 
     /** Promote the retained previous version back to current. */
     fun rollback(gameId: String): Boolean
@@ -59,8 +62,15 @@ data class InstalledNativePackage(
  */
 interface NativePackageStore {
     fun current(gameId: String): InstalledNativePackage?
-    fun partialFile(gameId: String, version: String): File
+
+    fun partialFile(
+        gameId: String,
+        version: String
+    ): File
+
     fun installVerified(pkg: InstalledNativePackage): Boolean
+
     fun rollback(gameId: String): Boolean
+
     fun delete(gameId: String)
 }

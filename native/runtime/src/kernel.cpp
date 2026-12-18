@@ -513,8 +513,12 @@ void Kernel::queueEffect(KernelEffect effect) {
 }
 std::vector<KernelEffect> Kernel::drainEffects() {
   std::vector<KernelEffect> out;
-  out.swap(effects_);
+  drainEffectsInto(out);
   return out;
+}
+void Kernel::drainEffectsInto(std::vector<KernelEffect>& out) {
+  out.clear();
+  out.swap(effects_);  // effects_ keeps out's old capacity
 }
 
 std::string Kernel::interpolate(const std::string& text) const {

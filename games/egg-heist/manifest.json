@@ -1,9 +1,9 @@
 {
   "id": "egg-heist",
   "title": "Egg Heist",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "category": "simulator",
-  "description": "Steal eggs from guarded nests across four gated zones — Meadow, Crystal, Volcano and the Void — escape the guards, and hatch pets in the safe hub that earn Egg Coins for upgrades, deeper zones and rebirth. Rarer eggs slow you down but hatch into far richer pets.",
+  "description": "Steal eggs from guarded nests across four gated zones \u2014 Meadow, Crystal, Volcano and the Void \u2014 escape the guards, and hatch pets in the safe hub that earn Egg Coins for upgrades, deeper zones and rebirth. Rarer eggs slow you down but hatch into far richer pets.",
   "entryScene": "scene.json",
   "sceneFormat": "3d",
   "sceneVersion": 4,

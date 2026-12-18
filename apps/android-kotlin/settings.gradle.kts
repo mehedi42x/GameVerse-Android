@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "GameVerseKotlin"
 include(":app")
+// Baseline Profile producer + Macrobenchmarks (never shipped).
+include(":baselineprofile")

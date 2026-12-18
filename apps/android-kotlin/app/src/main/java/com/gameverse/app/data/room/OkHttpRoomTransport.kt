@@ -30,7 +30,6 @@ class OkHttpRoomTransport(
     private val baseUrl: String = AppConfig.API_BASE_URL,
     private val client: OkHttpClient = sharedClient,
 ) : RoomTransport {
-
     override val available: Boolean = true
 
     private val open = AtomicBoolean(false)
@@ -57,12 +56,13 @@ class OkHttpRoomTransport(
         disconnect(sendLeave = false)
         this.listener = listener
         val gen = generation.incrementAndGet()
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $token")
-            .header("User-Agent", "GameVerse-Android/${AppConfig.APP_VERSION}")
-            .header("X-GameVerse-Client", "android-kotlin")
-            .build()
+        val request =
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("User-Agent", "GameVerse-Android/${AppConfig.APP_VERSION}")
+                .header("X-GameVerse-Client", "android-kotlin")
+                .build()
         socket = client.newWebSocket(request, SocketListener(gen))
         return true
     }
@@ -118,13 +118,19 @@ class OkHttpRoomTransport(
         )
     }
 
-    private fun emit(gen: Long, event: RoomEvent) {
+    private fun emit(
+        gen: Long,
+        event: RoomEvent
+    ) {
         if (gen != generation.get()) return
         listener?.invoke(event)
     }
 
     private inner class SocketListener(private val gen: Long) : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
+        override fun onOpen(
+            webSocket: WebSocket,
+            response: Response
+        ) {
             if (gen != generation.get()) {
                 webSocket.close(1000, "replaced")
                 return
@@ -133,11 +139,17 @@ class OkHttpRoomTransport(
             emit(gen, RoomEvent.Opened)
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) {
+        override fun onMessage(
+            webSocket: WebSocket,
+            text: String
+        ) {
             parseTextEvent(text)?.let { emit(gen, it) }
         }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        override fun onMessage(
+            webSocket: WebSocket,
+            bytes: ByteString
+        ) {
             val frame = bytes.toByteArray()
             val pongAt = RoomProtocol.decodePongSentAtMs(frame)
             if (pongAt != null) {
@@ -148,7 +160,11 @@ class OkHttpRoomTransport(
             RoomProtocol.decodeSnapshot(frame)?.let { emit(gen, it) }
         }
 
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosing(
+            webSocket: WebSocket,
+            code: Int,
+            reason: String
+        ) {
             try {
                 webSocket.close(code, reason)
             } catch (_: Exception) {
@@ -156,24 +172,34 @@ class OkHttpRoomTransport(
             }
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosed(
+            webSocket: WebSocket,
+            code: Int,
+            reason: String
+        ) {
             if (gen == generation.get()) open.set(false)
             emit(gen, RoomEvent.Closed(code, reason))
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(
+            webSocket: WebSocket,
+            t: Throwable,
+            response: Response?
+        ) {
             if (gen == generation.get()) open.set(false)
             val status = response?.code ?: 0
             // Never surface the request URL/headers: they carry auth.
-            val message = when (status) {
-                401 -> "Room connection rejected: not signed in"
-                403 -> "Room connection rejected: join the lobby first"
-                404 -> "Room connection rejected: game not found"
-                409 -> "Room is full"
-                503 -> "Room server not available yet"
-                else -> "Room connection failed" +
-                    (t.message?.let { ": $it" } ?: "")
-            }
+            val message =
+                when (status) {
+                    401 -> "Room connection rejected: not signed in"
+                    403 -> "Room connection rejected: join the lobby first"
+                    404 -> "Room connection rejected: game not found"
+                    409 -> "Room is full"
+                    503 -> "Room server not available yet"
+                    else ->
+                        "Room connection failed" +
+                            (t.message?.let { ": $it" } ?: "")
+                }
             emit(gen, RoomEvent.Failure(message, status))
         }
     }
@@ -181,12 +207,13 @@ class OkHttpRoomTransport(
     companion object {
         const val MAX_CHAT_CHARS = 300
 
-        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS) // socket stays open
-            .pingInterval(20, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
+        private val sharedClient: OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS) // socket stays open
+                .pingInterval(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
 
         /**
          * Absolute wss URL for the room socket. [wsPath] (the relative
@@ -202,57 +229,65 @@ class OkHttpRoomTransport(
             wsPath: String?,
         ): String? {
             val base = baseUrl.trimEnd('/')
-            val wsBase = when {
-                base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
-                base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
-                else -> return null
-            }
+            val wsBase =
+                when {
+                    base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
+                    base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
+                    else -> return null
+                }
             val expectedPrefix = "/api/games/${enc(gameId)}/room/ws"
-            val path = wsPath?.takeIf {
-                it.startsWith("$expectedPrefix?") || it == expectedPrefix
-            } ?: "$expectedPrefix?lobbyId=${enc(lobbyId)}"
+            val path =
+                wsPath?.takeIf {
+                    it.startsWith("$expectedPrefix?") || it == expectedPrefix
+                } ?: "$expectedPrefix?lobbyId=${enc(lobbyId)}"
             return wsBase + path
         }
 
-        private fun enc(value: String): String =
-            URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
         /** Parse one server JSON frame; null = unknown/malformed, drop. */
         fun parseTextEvent(text: String): RoomEvent? {
             if (text.length > MAX_TEXT_FRAME_CHARS) return null
-            val data = try {
-                JSONObject(text)
-            } catch (_: Exception) {
-                return null
-            }
+            val data =
+                try {
+                    JSONObject(text)
+                } catch (_: Exception) {
+                    return null
+                }
             return when (data.optString("type")) {
-                "welcome" -> RoomEvent.Welcome(
-                    slot = data.optInt("slot", -1),
-                    capacity = data.optInt("capacity", 0),
-                    members = parseMembers(data.optJSONArray("members")),
-                )
-                "join" -> data.optJSONObject("member")
-                    ?.let { RoomEvent.MemberJoined(parseMember(it)) }
-                "leave" -> RoomEvent.MemberLeft(
-                    userId = data.optString("userId"),
-                    slot = data.optInt("slot", -1),
-                )
-                "chat" -> RoomEvent.Chat(
-                    userId = data.optString("userId"),
-                    username = data.optString("username", "Player"),
-                    text = data.optString("text").take(MAX_CHAT_CHARS),
-                    atMs = data.optLong("at", 0L),
-                ).takeIf { it.text.isNotEmpty() }
-                "correction" -> RoomEvent.Correction(
-                    seq = data.optLong("seq", 0L),
-                    x = data.optDouble("x", 0.0),
-                    y = data.optDouble("y", 0.0),
-                    z = data.optDouble("z", 0.0),
-                )
-                "anti_cheat" -> RoomEvent.AntiCheat(
-                    action = data.optString("action"),
-                    score = data.optDouble("score", 0.0),
-                )
+                "welcome" ->
+                    RoomEvent.Welcome(
+                        slot = data.optInt("slot", -1),
+                        capacity = data.optInt("capacity", 0),
+                        members = parseMembers(data.optJSONArray("members")),
+                    )
+                "join" ->
+                    data.optJSONObject("member")
+                        ?.let { RoomEvent.MemberJoined(parseMember(it)) }
+                "leave" ->
+                    RoomEvent.MemberLeft(
+                        userId = data.optString("userId"),
+                        slot = data.optInt("slot", -1),
+                    )
+                "chat" ->
+                    RoomEvent.Chat(
+                        userId = data.optString("userId"),
+                        username = data.optString("username", "Player"),
+                        text = data.optString("text").take(MAX_CHAT_CHARS),
+                        atMs = data.optLong("at", 0L),
+                    ).takeIf { it.text.isNotEmpty() }
+                "correction" ->
+                    RoomEvent.Correction(
+                        seq = data.optLong("seq", 0L),
+                        x = data.optDouble("x", 0.0),
+                        y = data.optDouble("y", 0.0),
+                        z = data.optDouble("z", 0.0),
+                    )
+                "anti_cheat" ->
+                    RoomEvent.AntiCheat(
+                        action = data.optString("action"),
+                        score = data.optDouble("score", 0.0),
+                    )
                 else -> null
             }
         }
@@ -266,16 +301,17 @@ class OkHttpRoomTransport(
             return out
         }
 
-        private fun parseMember(o: JSONObject): RoomMemberInfo = RoomMemberInfo(
-            userId = o.optString("userId"),
-            username = o.optString("username", "Player"),
-            slot = o.optInt("slot", -1),
-            character = if (o.optString("character") == "girl") "girl" else "boy",
-            x = o.optDouble("x", 0.0),
-            y = o.optDouble("y", 0.0),
-            z = o.optDouble("z", 0.0),
-            rot = o.optDouble("rot", 0.0),
-        )
+        private fun parseMember(o: JSONObject): RoomMemberInfo =
+            RoomMemberInfo(
+                userId = o.optString("userId"),
+                username = o.optString("username", "Player"),
+                slot = o.optInt("slot", -1),
+                character = if (o.optString("character") == "girl") "girl" else "boy",
+                x = o.optDouble("x", 0.0),
+                y = o.optDouble("y", 0.0),
+                z = o.optDouble("z", 0.0),
+                rot = o.optDouble("rot", 0.0),
+            )
 
         private const val MAX_TEXT_FRAME_CHARS = 64 * 1024
     }

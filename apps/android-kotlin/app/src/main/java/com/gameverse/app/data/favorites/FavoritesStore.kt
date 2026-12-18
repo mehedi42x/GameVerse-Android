@@ -10,15 +10,14 @@ import android.content.Context
  */
 interface FavoritesStore {
     fun load(): Set<String>
+
     fun save(ids: Set<String>)
 }
 
 class SharedPrefsFavoritesStore(context: Context) : FavoritesStore {
-
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    override fun load(): Set<String> =
-        prefs.getStringSet(KEY_IDS, emptySet())?.toSet() ?: emptySet()
+    override fun load(): Set<String> = prefs.getStringSet(KEY_IDS, emptySet())?.toSet() ?: emptySet()
 
     override fun save(ids: Set<String>) {
         // Copy: SharedPreferences must not retain the caller's set.

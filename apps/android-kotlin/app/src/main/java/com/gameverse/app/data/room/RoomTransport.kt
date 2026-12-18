@@ -58,6 +58,7 @@ interface RoomTransport {
     fun disconnect(sendLeave: Boolean = true)
 
     fun sendBinary(frame: ByteArray): Boolean
+
     fun sendText(text: String): Boolean
 
     /** Send one room chat message; false when not connected/blank. */
@@ -92,6 +93,7 @@ data class SnapshotPlayer(
 /** Events forwarded from the room socket to the host UI. */
 sealed interface RoomEvent {
     data object Opened : RoomEvent
+
     data class Welcome(
         val slot: Int,
         val capacity: Int,
@@ -99,7 +101,9 @@ sealed interface RoomEvent {
     ) : RoomEvent
 
     data class MemberJoined(val member: RoomMemberInfo) : RoomEvent
+
     data class MemberLeft(val userId: String, val slot: Int) : RoomEvent
+
     data class Chat(
         val userId: String,
         val username: String,
@@ -109,12 +113,16 @@ sealed interface RoomEvent {
 
     /** Server rejected a move; authoritative position for [seq]. */
     data class Correction(val seq: Long, val x: Double, val y: Double, val z: Double) : RoomEvent
+
     data class Snapshot(val tick: Long, val players: List<SnapshotPlayer>) : RoomEvent
 
     /** Round-trip time from a ping/pong exchange. */
     data class Pong(val rttMs: Double) : RoomEvent
+
     data class AntiCheat(val action: String, val score: Double) : RoomEvent
+
     data class Closed(val code: Int, val reason: String) : RoomEvent
+
     data class Failure(val message: String, val httpStatus: Int = 0) : RoomEvent
 }
 
@@ -159,7 +167,10 @@ object RoomProtocol {
         return buf.array()
     }
 
-    fun encodePing(seq: Long, sentAtMs: Double): ByteArray {
+    fun encodePing(
+        seq: Long,
+        sentAtMs: Double
+    ): ByteArray {
         val buf = ByteBuffer.allocate(PING_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         buf.put(MSG_PING.toByte())
         buf.put(VERSION.toByte())
@@ -180,17 +191,18 @@ object RoomProtocol {
         val players = ArrayList<SnapshotPlayer>(count)
         for (i in 0 until count) {
             val o = SNAP_HEADER + i * SNAP_PLAYER
-            val player = SnapshotPlayer(
-                slot = buf.get(o).toInt() and 0xff,
-                state = buf.get(o + 1).toInt() and 0xff,
-                ackSeq = buf.getInt(o + 4).toLong() and 0xffffffffL,
-                x = buf.getFloat(o + 8),
-                y = buf.getFloat(o + 12),
-                z = buf.getFloat(o + 16),
-                rot = buf.getFloat(o + 20),
-                vx = buf.getFloat(o + 24),
-                vz = buf.getFloat(o + 28),
-            )
+            val player =
+                SnapshotPlayer(
+                    slot = buf.get(o).toInt() and 0xff,
+                    state = buf.get(o + 1).toInt() and 0xff,
+                    ackSeq = buf.getInt(o + 4).toLong() and 0xffffffffL,
+                    x = buf.getFloat(o + 8),
+                    y = buf.getFloat(o + 12),
+                    z = buf.getFloat(o + 16),
+                    rot = buf.getFloat(o + 20),
+                    vx = buf.getFloat(o + 24),
+                    vz = buf.getFloat(o + 28),
+                )
             if (!player.x.isFinite() || !player.y.isFinite() ||
                 !player.z.isFinite() || !player.rot.isFinite()
             ) {
@@ -208,22 +220,4 @@ object RoomProtocol {
         if (buf.get(0).toInt() != MSG_PONG || buf.get(1).toInt() != VERSION) return null
         return buf.getDouble(8).takeIf { it.isFinite() }
     }
-}
-
-/** Fail-closed transport for hosts without a bundled WebSocket stack. */
-object UnavailableRoomTransport : RoomTransport {
-    override val available: Boolean = false
-    override val connected: Boolean = false
-    override fun connect(
-        gameId: String,
-        lobbyId: String,
-        token: String,
-        wsPath: String?,
-        listener: (RoomEvent) -> Unit,
-    ): Boolean = false
-
-    override fun disconnect(sendLeave: Boolean) {}
-    override fun sendBinary(frame: ByteArray): Boolean = false
-    override fun sendText(text: String): Boolean = false
-    override fun sendChat(text: String): Boolean = false
 }

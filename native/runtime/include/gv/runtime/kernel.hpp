@@ -132,6 +132,10 @@ class Kernel {
 
   // Host effect queue (drained by the host each frame).
   std::vector<KernelEffect> drainEffects();
+  // Zero-allocation drain for the frame loop: swaps the queue into
+  // the caller's retained vector (both capacities survive), so a
+  // steady-state frame allocates nothing here.
+  void drainEffectsInto(std::vector<KernelEffect>& out);
 
   // Save declaration (consumed by gv/runtime/save.hpp).
   bool saveEnabled() const { return saveEnabled_; }

@@ -22,13 +22,26 @@ import com.gameverse.app.data.remote.GameVerseApi
 import com.gameverse.app.data.settings.AppSettings
 import com.gameverse.app.data.settings.SettingsStore
 import com.gameverse.app.nativebridge.NativeRuntime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Inbox filter; type-level filtering is [ShellRepository.notificationTypeFilter]. */
+enum class NotificationFilter(val label: String) {
+    ALL("All"),
+    UNREAD("Unread"),
+    READ("Read"),
+}
 
 enum class Destination(val label: String) {
     HOME("Home"),
@@ -44,12 +57,13 @@ enum class Destination(val label: String) {
  * lifecycle: [start] on create, [close] on destroy. Rotation is handled via
  * manifest configChanges, matching the portrait shell.
  */
-class AppState(
+class ShellRepository(
     private val api: GameVerseApi,
     private val tokenStore: TokenStore,
     private val downloads: GameDownloadManager,
     private val settingsStore: SettingsStore,
     private val favoritesStore: FavoritesStore,
+    private val networkMonitor: com.gameverse.app.data.remote.NetworkMonitor? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -87,6 +101,7 @@ class AppState(
         private set
     var inventoryLoading by mutableStateOf(false)
         private set
+
     /** Local-only favorite game ids (no backend endpoint exists). */
     var favoriteIds by mutableStateOf<Set<String>>(favoritesStore.load())
         private set
@@ -105,11 +120,59 @@ class AppState(
         private set
     var showInventory by mutableStateOf(false)
         private set
-    var loading by mutableStateOf(false)
+
+    /** GV Economy destination; reuses the wallet/transactions screen. */
+    var showEconomy by mutableStateOf(false)
         private set
+
+    /** Developer Studio destination (in-app screen; Studio itself is web). */
+    var showDeveloperStudio by mutableStateOf(false)
+        private set
+
+    /**
+     * False only while a stored token is being verified at startup.
+     * The shell shows splash until this flips, then routes immediately
+     * to Home (signed in) or Welcome (signed out) — no timed delay.
+     */
+    var sessionChecked by mutableStateOf(false)
+        private set
+
+    /** Recent search queries, most recent first, device-local only. */
+    var recentSearches by mutableStateOf<List<String>>(settingsStore.loadRecentSearches())
+        private set
+    var notificationFilter by mutableStateOf(NotificationFilter.ALL)
+        private set
+
+    /** Exact notification `type` to show, or null for every type. */
+    var notificationTypeFilter by mutableStateOf<String?>(null)
+        private set
+
+    /** Reference-counted so overlapping loads don't clear each other. */
+    private var loadingCount by mutableStateOf(0)
+    val loading: Boolean get() = loadingCount > 0
     var message by mutableStateOf<String?>(null)
+        private set
     var downloadProgress by mutableStateOf<DownloadProgress?>(null)
         private set
+
+    // Locally deleted (hidden) notifications: id -> was-unread when
+    // deleted. No backend delete endpoint exists, so this device-local
+    // hide-list (persisted via SettingsStore) is the honest delete.
+    private var hiddenNotifications: Map<String, Boolean> =
+        settingsStore.loadHiddenNotifications().mapNotNull { entry ->
+            val sep = entry.lastIndexOf('|')
+            if (sep <= 0) {
+                null
+            } else {
+                entry.substring(0, sep) to (entry.substring(sep + 1) == "1")
+            }
+        }.toMap()
+
+    /** Set by cancelDownload before the transfer itself has started. */
+    private var downloadCancelRequested = false
+
+    private var searchJob: Job? = null
+    private var lastProgressUiMs = 0L
 
     private var token: String? = null
     val isSignedIn: Boolean get() = token != null && user != null
@@ -130,7 +193,16 @@ class AppState(
     fun start(deepLinkGameId: String? = null) {
         token = tokenStore.load()
         refreshGames()
-        if (token != null) refreshAccount()
+        if (token != null) {
+            // Splash stays until verification finishes (refreshAccount
+            // flips sessionChecked), then the shell routes at once.
+            // A repeat start() (deep link) must not re-splash a
+            // session that was already verified.
+            if (user == null) sessionChecked = false
+            refreshAccount()
+        } else {
+            sessionChecked = true
+        }
         if (deepLinkGameId != null) openGameById(deepLinkGameId)
     }
 
@@ -173,44 +245,87 @@ class AppState(
         showNotifications = false
         showTransactions = false
         showInventory = false
+        showEconomy = false
+        showDeveloperStudio = false
     }
 
     fun openNotifications() {
-        if (!isSignedIn) { openAuth(); return }
+        if (!isSignedIn) {
+            openAuth()
+            return
+        }
         showNotifications = true
         showTransactions = false
         showInventory = false
+        showEconomy = false
+        showDeveloperStudio = false
         showSettings = false
         selectedGame = null
         refreshNotifications()
     }
 
-    fun closeNotifications() { showNotifications = false }
+    fun closeNotifications() {
+        showNotifications = false
+    }
 
     /** Wallet detail + GV transaction history (economy ledger). */
     fun openTransactions() {
-        if (!isSignedIn) { openAuth(); return }
+        if (!isSignedIn) {
+            openAuth()
+            return
+        }
         showTransactions = true
         showNotifications = false
         showInventory = false
+        showEconomy = false
+        showDeveloperStudio = false
         showSettings = false
         selectedGame = null
         refreshTransactions()
     }
 
-    fun closeTransactions() { showTransactions = false }
+    fun closeTransactions() {
+        showTransactions = false
+        showEconomy = false
+    }
+
+    /**
+     * GV Economy destination from Profile. The dedicated screen is the
+     * wallet/transactions screen (balance + ledger); this flag marks
+     * that Economy — not plain history — opened it.
+     */
+    fun openEconomy() {
+        if (!isSignedIn) {
+            openAuth()
+            return
+        }
+        openTransactions()
+        showEconomy = true
+    }
+
+    fun closeEconomy() {
+        showEconomy = false
+        showTransactions = false
+    }
 
     fun openInventory() {
-        if (!isSignedIn) { openAuth(); return }
+        if (!isSignedIn) {
+            openAuth()
+            return
+        }
         showInventory = true
         showNotifications = false
         showTransactions = false
+        showEconomy = false
+        showDeveloperStudio = false
         showSettings = false
         selectedGame = null
         refreshInventory()
     }
 
-    fun closeInventory() { showInventory = false }
+    fun closeInventory() {
+        showInventory = false
+    }
 
     fun shareGame(game: Game) {
         val sharer = onShareGame
@@ -221,7 +336,27 @@ class AppState(
         }
     }
 
+    /**
+     * Developer Studio destination from Profile: an in-app screen
+     * (rendered by the shell) explaining Studio lives on the website,
+     * with [openDeveloperStudioWebsite] as the explicit browser step.
+     * Guests may view it; publishing still needs a developer account.
+     */
     fun openDeveloperStudio() {
+        showDeveloperStudio = true
+        showNotifications = false
+        showTransactions = false
+        showInventory = false
+        showEconomy = false
+        showSettings = false
+        selectedGame = null
+    }
+
+    fun closeDeveloperStudio() {
+        showDeveloperStudio = false
+    }
+
+    fun openDeveloperStudioWebsite() {
         val opener = onOpenStudio
         if (opener == null) {
             message = "Developer Studio opens on the GameVerse website."
@@ -236,13 +371,55 @@ class AppState(
     fun toggleFavorite(game: Game): Boolean {
         val nowFavorite = game.id !in favoriteIds
         favoriteIds = if (nowFavorite) favoriteIds + game.id else favoriteIds - game.id
-        favoritesStore.save(favoriteIds)
-        message = if (nowFavorite) {
-            "Added ${game.title} to favorites"
-        } else {
-            "Removed ${game.title} from favorites"
-        }
+        scope.launch(Dispatchers.IO) { favoritesStore.save(favoriteIds) }
+        message =
+            if (nowFavorite) {
+                "Added ${game.title} to favorites"
+            } else {
+                "Removed ${game.title} from favorites"
+            }
         return nowFavorite
+    }
+
+    /** Explicit favorite set (toggleFavorite remains the tap action). */
+    fun setFavorite(
+        game: Game,
+        favorite: Boolean
+    ) {
+        if (isFavorite(game.id) == favorite) return
+        toggleFavorite(game)
+    }
+
+    /** Favorite games among the loaded catalog, catalog order. */
+    val favoriteGames: List<Game>
+        get() = games.filter { it.id in favoriteIds }
+
+    fun addRecentSearch(query: String) {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return
+        recentSearches =
+            (
+                listOf(cleaned) +
+                    recentSearches.filterNot { it.equals(cleaned, ignoreCase = true) }
+            )
+                .take(MAX_RECENT_SEARCHES)
+        val snapshot = recentSearches
+        scope.launch(Dispatchers.IO) { settingsStore.saveRecentSearches(snapshot) }
+    }
+
+    fun removeRecentSearch(query: String) {
+        recentSearches =
+            recentSearches.filterNot {
+                it.equals(query.trim(), ignoreCase = true)
+            }
+        val snapshot = recentSearches
+        scope.launch(Dispatchers.IO) { settingsStore.saveRecentSearches(snapshot) }
+    }
+
+    fun clearRecentSearches() {
+        recentSearches = emptyList()
+        val snapshot = recentSearches
+        scope.launch(Dispatchers.IO) { settingsStore.saveRecentSearches(snapshot) }
     }
 
     fun openGame(game: Game) {
@@ -266,21 +443,36 @@ class AppState(
 
     fun refreshGames() {
         scope.launch {
-            loading = true
+            beginLoading()
             when (val result = io { api.games() }) {
                 is ApiResult.Ok -> games = result.value
                 is ApiResult.Err -> message = result.message
             }
-            loading = false
+            endLoading()
         }
     }
 
     private fun refreshAccount() {
-        val current = token ?: return
+        val current =
+            token ?: run {
+                sessionChecked = true
+                return
+            }
         scope.launch {
-            when (val result = io { api.me(current) }) {
+            // Bounded wait: splash must never hang on a dead network.
+            // A timeout keeps the stored token (not a 401) but routes
+            // to Welcome so the player can sign in again.
+            val meResult = withTimeoutOrNull(15_000) { io { api.me(current) } }
+            if (meResult == null) {
+                sessionChecked = true
+                message = "Session check timed out — sign in again"
+                return@launch
+            }
+            when (val result = meResult) {
+                null -> Unit // handled above; satisfies exhaustiveness
                 is ApiResult.Ok -> {
                     user = result.value
+                    sessionChecked = true
                     refreshInstalled()
                     refreshFriends()
                     when (val wallet = io { api.gvWalletBalance(current) }) {
@@ -295,6 +487,7 @@ class AppState(
                 is ApiResult.Err -> {
                     // Stored token no longer valid: fail closed to signed-out.
                     if (result.httpStatus == 401) signOutLocally()
+                    sessionChecked = true
                     message = result.message
                 }
             }
@@ -327,9 +520,11 @@ class AppState(
             notificationsLoading = true
             when (val result = io { api.notifications(current, 50, 0) }) {
                 is ApiResult.Ok -> {
-                    notifications = result.value.notifications
+                    notifications =
+                        result.value.notifications
+                            .filterNot { it.id in hiddenNotifications }
                     notificationsTotal = result.value.total
-                    unreadNotifications = result.value.unreadCount
+                    unreadNotifications = adjustedUnread(result.value.unreadCount)
                     notificationsUnavailable = result.value.unavailable
                 }
                 is ApiResult.Err -> message = result.message
@@ -343,15 +538,20 @@ class AppState(
         if (notificationsLoading || notifications.size >= notificationsTotal) return
         scope.launch {
             notificationsLoading = true
-            when (val result = io {
-                api.notifications(current, 50, notifications.size)
-            }) {
+            when (
+                val result =
+                    io {
+                        api.notifications(current, 50, notifications.size)
+                    }
+            ) {
                 is ApiResult.Ok -> {
                     val known = notifications.map { it.id }.toSet()
                     notifications = notifications +
-                        result.value.notifications.filter { it.id !in known }
+                        result.value.notifications.filter {
+                            it.id !in known && it.id !in hiddenNotifications
+                        }
                     notificationsTotal = result.value.total
-                    unreadNotifications = result.value.unreadCount
+                    unreadNotifications = adjustedUnread(result.value.unreadCount)
                 }
                 is ApiResult.Err -> message = result.message
             }
@@ -365,10 +565,11 @@ class AppState(
         scope.launch {
             when (val result = io { api.markNotificationRead(current, notification.id) }) {
                 is ApiResult.Ok -> {
-                    notifications = notifications.map {
-                        if (it.id == notification.id) it.copy(isRead = true) else it
-                    }
-                    unreadNotifications = result.value
+                    notifications =
+                        notifications.map {
+                            if (it.id == notification.id) it.copy(isRead = true) else it
+                        }
+                    unreadNotifications = adjustedUnread(result.value)
                 }
                 is ApiResult.Err -> message = result.message
             }
@@ -381,11 +582,95 @@ class AppState(
             when (val result = io { api.markAllNotificationsRead(current) }) {
                 is ApiResult.Ok -> {
                     notifications = notifications.map { it.copy(isRead = true) }
-                    unreadNotifications = result.value
+                    // Hidden ones are read on the server too now.
+                    hiddenNotifications =
+                        hiddenNotifications.mapValues { false }
+                    persistHiddenNotifications()
+                    unreadNotifications = adjustedUnread(result.value)
                 }
                 is ApiResult.Err -> message = result.message
             }
         }
+    }
+
+    /** Notifications after the active read/type filters are applied. */
+    val filteredNotifications: List<GvNotification>
+        get() =
+            notifications.filter { notif ->
+                val readMatches =
+                    when (notificationFilter) {
+                        NotificationFilter.ALL -> true
+                        NotificationFilter.UNREAD -> !notif.isRead
+                        NotificationFilter.READ -> notif.isRead
+                    }
+                val typeMatches =
+                    notificationTypeFilter
+                        ?.let { it == notif.type } ?: true
+                readMatches && typeMatches
+            }
+
+    /** Distinct notification types present, for filter chips. */
+    val notificationTypes: List<String>
+        get() = notifications.map { it.type }.filter { it.isNotBlank() }.distinct()
+
+    fun updateNotificationFilter(filter: NotificationFilter) {
+        notificationFilter = filter
+    }
+
+    fun updateNotificationTypeFilter(type: String?) {
+        notificationTypeFilter = type?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Delete = hide on this device (persisted). The backend has no
+     * delete endpoint, so the server copy is untouched and the item
+     * can reappear on another device; it never reappears here unless
+     * restored. Returns true when something was removed.
+     */
+    fun deleteNotification(notification: GvNotification): Boolean {
+        if (notification.id in hiddenNotifications) return false
+        hiddenNotifications =
+            hiddenNotifications + (notification.id to !notification.isRead)
+        persistHiddenNotifications()
+        notifications = notifications.filterNot { it.id == notification.id }
+        if (!notification.isRead) {
+            unreadNotifications = (unreadNotifications - 1).coerceAtLeast(0)
+        }
+        return true
+    }
+
+    fun deleteNotificationById(notificationId: String): Boolean =
+        notifications.firstOrNull { it.id == notificationId }
+            ?.let { deleteNotification(it) } ?: false
+
+    /** Hide every currently loaded notification on this device. */
+    fun deleteAllLoadedNotifications() {
+        if (notifications.isEmpty()) return
+        hiddenNotifications = hiddenNotifications +
+            notifications.associate { it.id to !it.isRead }
+        persistHiddenNotifications()
+        notifications = emptyList()
+        unreadNotifications = 0
+    }
+
+    /** Undo a local delete; the item returns on the next refresh. */
+    fun restoreNotification(notificationId: String) {
+        if (notificationId !in hiddenNotifications) return
+        hiddenNotifications = hiddenNotifications - notificationId
+        persistHiddenNotifications()
+        refreshNotifications()
+    }
+
+    private fun adjustedUnread(serverUnread: Int): Int =
+        (serverUnread - hiddenNotifications.values.count { it })
+            .coerceAtLeast(0)
+
+    private fun persistHiddenNotifications() {
+        val snapshot =
+            hiddenNotifications.map { (id, wasUnread) ->
+                "$id|${if (wasUnread) 1 else 0}"
+            }.toSet()
+        scope.launch(Dispatchers.IO) { settingsStore.saveHiddenNotifications(snapshot) }
     }
 
     fun refreshTransactions() {
@@ -416,51 +701,59 @@ class AppState(
         val current = token ?: return
         scope.launch {
             inventoryLoading = true
-            val installed = when (val result = io { api.installedGames(current) }) {
-                is ApiResult.Ok -> result.value.also { installedGames = it }
-                is ApiResult.Err -> {
-                    message = result.message
-                    installedGames
+            val installed =
+                when (val result = io { api.installedGames(current) }) {
+                    is ApiResult.Ok -> result.value.also { installedGames = it }
+                    is ApiResult.Err -> {
+                        message = result.message
+                        installedGames
+                    }
                 }
-            }
-            inventory = installed.map { entry ->
-                val localFile = downloads.localPackageFile(entry.gameId)
-                when (val save = io { api.cloudSave(current, entry.gameId) }) {
-                    is ApiResult.Ok -> InventoryEntry(
-                        gameId = entry.gameId,
-                        title = entry.title,
-                        installedVersion = entry.version,
-                        updateAvailable = entry.updateAvailable,
-                        packageSize = entry.packageSize,
-                        downloadedOnDevice = localFile != null,
-                        localVersion = downloads.localVersion(entry.gameId),
-                        saveVersion = save.value.version.takeIf { it > 0 },
-                        saveUpdatedAt = save.value.updatedAt,
-                        saveItemLines = saveItemLines(save.value.save),
-                        saveError = null,
-                    )
-                    is ApiResult.Err -> InventoryEntry(
-                        gameId = entry.gameId,
-                        title = entry.title,
-                        installedVersion = entry.version,
-                        updateAvailable = entry.updateAvailable,
-                        packageSize = entry.packageSize,
-                        downloadedOnDevice = localFile != null,
-                        localVersion = downloads.localVersion(entry.gameId),
-                        saveVersion = null,
-                        saveUpdatedAt = null,
-                        saveItemLines = emptyList(),
-                        saveError = save.message,
-                    )
+            inventory =
+                coroutineScope {
+                    installed.map { entry ->
+                        async(Dispatchers.IO) {
+                            val localFile = downloads.localPackageFile(entry.gameId)
+                            when (val save = api.cloudSave(current, entry.gameId)) {
+                                is ApiResult.Ok ->
+                                    InventoryEntry(
+                                        gameId = entry.gameId, title = entry.title,
+                                        installedVersion = entry.version,
+                                        updateAvailable = entry.updateAvailable,
+                                        packageSize = entry.packageSize,
+                                        downloadedOnDevice = localFile != null,
+                                        localVersion = downloads.localVersion(entry.gameId),
+                                        saveVersion = save.value.version.takeIf { it > 0 },
+                                        saveUpdatedAt = save.value.updatedAt,
+                                        saveItemLines = saveItemLines(save.value.save),
+                                        saveError = null,
+                                    )
+                                is ApiResult.Err ->
+                                    InventoryEntry(
+                                        gameId = entry.gameId, title = entry.title,
+                                        installedVersion = entry.version,
+                                        updateAvailable = entry.updateAvailable,
+                                        packageSize = entry.packageSize,
+                                        downloadedOnDevice = localFile != null,
+                                        localVersion = downloads.localVersion(entry.gameId),
+                                        saveVersion = null, saveUpdatedAt = null,
+                                        saveItemLines = emptyList(), saveError = save.message,
+                                    )
+                            }
+                        }
+                    }.awaitAll()
                 }
-            }
             inventoryLoading = false
         }
     }
 
-    fun login(email: String, password: String, mfaCode: String? = null) {
+    fun login(
+        email: String,
+        password: String,
+        mfaCode: String? = null
+    ) {
         scope.launch {
-            loading = true
+            beginLoading()
             when (val result = io { api.login(email.trim(), password, mfaCode) }) {
                 is ApiResult.Ok -> {
                     if (result.value.mfaRequired && result.value.token.isEmpty()) {
@@ -471,36 +764,45 @@ class AppState(
                         onSignedIn(result.value.token, result.value.user)
                     }
                 }
-                is ApiResult.Err -> message =
-                    if (result.code == "mfa_required") {
-                        "Enter your authenticator code to finish signing in"
-                    } else {
-                        result.message
-                    }
+                is ApiResult.Err ->
+                    message =
+                        if (result.code == "mfa_required") {
+                            "Enter your authenticator code to finish signing in"
+                        } else {
+                            result.message
+                        }
             }
-            loading = false
+            endLoading()
         }
     }
 
-    fun register(email: String, username: String, password: String) {
+    fun register(
+        email: String,
+        username: String,
+        password: String
+    ) {
         scope.launch {
-            loading = true
+            beginLoading()
             when (val result = io { api.register(email.trim(), username.trim(), password) }) {
                 is ApiResult.Ok -> onSignedIn(result.value.token, result.value.user)
                 is ApiResult.Err -> message = result.message
             }
-            loading = false
+            endLoading()
         }
     }
 
-    private fun onSignedIn(newToken: String, newUser: User?) {
+    private fun onSignedIn(
+        newToken: String,
+        newUser: User?
+    ) {
         if (newToken.isEmpty()) {
             message = "Sign-in failed: server returned no token"
             return
         }
         token = newToken
-        tokenStore.save(newToken)
+        scope.launch(Dispatchers.IO) { tokenStore.save(newToken) }
         user = newUser
+        sessionChecked = true
         showAuth = false
         message = "Welcome${newUser?.let { ", ${it.username}" } ?: ""}"
         refreshAccount()
@@ -516,6 +818,7 @@ class AppState(
     }
 
     private fun signOutLocally() {
+        sessionChecked = true
         token = null
         user = null
         gvBalance = null
@@ -528,8 +831,14 @@ class AppState(
         transactions = emptyList()
         transactionsLoaded = false
         inventory = emptyList()
+        selectedGame = null
+        notificationsUnavailable = false
+        downloadProgress?.gameId?.let { downloads.cancel(it) }
+        downloadProgress = null
+        showSettings = false
+        searchJob?.cancel()
         closeOverlays()
-        tokenStore.clear()
+        scope.launch(Dispatchers.IO) { tokenStore.clear() }
     }
 
     fun setCharacter(characterType: String) {
@@ -542,7 +851,10 @@ class AppState(
         }
     }
 
-    fun saveProfile(displayName: String, bio: String) {
+    fun saveProfile(
+        displayName: String,
+        bio: String
+    ) {
         val current = token ?: return
         scope.launch {
             when (val result = io { api.updateProfile(current, displayName, bio, null) }) {
@@ -555,8 +867,15 @@ class AppState(
         }
     }
 
-    fun rateGame(game: Game, stars: Int) {
-        val current = token ?: run { openAuth(); return }
+    fun rateGame(
+        game: Game,
+        stars: Int
+    ) {
+        val current =
+            token ?: run {
+                openAuth()
+                return
+            }
         scope.launch {
             when (val result = io { api.rateGame(current, game.id, stars) }) {
                 is ApiResult.Ok -> {
@@ -570,16 +889,21 @@ class AppState(
 
     fun searchUsers(query: String) {
         val current = token ?: return
-        if (query.trim().length < 2) {
+        val cleaned = query.trim()
+        searchJob?.cancel()
+        if (cleaned.length < 2) {
             searchResults = emptyList()
             return
         }
-        scope.launch {
-            when (val result = io { api.searchUsers(current, query.trim()) }) {
-                is ApiResult.Ok -> searchResults = result.value
-                is ApiResult.Err -> message = result.message
+        addRecentSearch(cleaned)
+        searchJob =
+            scope.launch {
+                delay(300) // debounce typing; cancelled by newer query
+                when (val result = io { api.searchUsers(current, cleaned) }) {
+                    is ApiResult.Ok -> searchResults = result.value
+                    is ApiResult.Err -> message = result.message
+                }
             }
-        }
     }
 
     fun sendFriendRequest(userId: String) {
@@ -595,7 +919,10 @@ class AppState(
         }
     }
 
-    fun respondFriendRequest(userId: String, accept: Boolean) {
+    fun respondFriendRequest(
+        userId: String,
+        accept: Boolean
+    ) {
         val current = token ?: return
         scope.launch {
             when (val result = io { api.respondFriendRequest(current, userId, accept) }) {
@@ -616,8 +943,14 @@ class AppState(
     }
 
     fun updateSettings(newSettings: AppSettings) {
-        settings = newSettings
-        settingsStore.save(newSettings)
+        val normalized = newSettings.normalized()
+        settings = normalized
+        scope.launch(Dispatchers.IO) { settingsStore.save(normalized) }
+    }
+
+    /** Convenience for one-field changes: updateSettings { it.copy(…) }. */
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        updateSettings(transform(settings))
     }
 
     /**
@@ -627,96 +960,213 @@ class AppState(
      * (GameActivity), which loads the scene + runtime kernel
      * natively and presents the textured Vulkan scene.
      */
+    // detekt: Launch orchestration: session/manifest/download/launch paths.
+    @Suppress("CyclomaticComplexMethod")
     fun playGame(game: Game) {
         Log.i("GameVerse", "playGame tapped game=" + game.id + " signedIn=" + isSignedIn)
-        val current = token ?: run {
-            Log.w("GameVerse", "playGame: no token, opening auth")
-            message = "Login kore Play koro"
-            openAuth(); return
-        }
+        val current =
+            token ?: run {
+                Log.w("GameVerse", "playGame: no token, opening auth")
+                message = "Log in to play"
+                openAuth()
+                return
+            }
         if (downloadProgress != null) {
             Log.w("GameVerse", "playGame: download already in progress")
             return
         }
+        downloadCancelRequested = false
         downloadProgress = DownloadProgress(game.id, 0, 0)
         message = "Resource loading…"
         scope.launch {
-          try {
-            val localVersion = downloads.localVersion(game.id)
-            Log.i("GameVerse", "playGame stage=download-session")
-            val manifestResult = withTimeoutOrNull(20_000) { io { api.createDownloadSession(current, game.id) } } ?: ApiResult.Err("Download session timed out")
-            val manifest = when (manifestResult) {
-                is ApiResult.Ok -> manifestResult.value
-                is ApiResult.Err -> {
-                    downloadProgress = null
-                    message = manifestResult.message
-                    return@launch
-                }
-            }
-            // The download-session manifest carries no signature; the
-            // package manifest endpoint adds it (when signing is configured).
-            // Merge it in for the same version so it is format-checked and
-            // persisted with the package. Failure here is not fatal: the
-            // SHA-256 content-hash check still gates installation.
-            Log.i("GameVerse", "playGame stage=package-manifest version=" + manifest.packageVersion + " size=" + manifest.packageSize)
-            val signedManifest = when (val m = withTimeoutOrNull(20_000) { io { api.packageManifest(game.id) } } ?: ApiResult.Err("Package manifest timed out")) {
-                is ApiResult.Ok ->
-                    if (m.value.packageVersion == manifest.packageVersion) {
-                        manifest.copy(signature = m.value.signature, signatureEd25519 = m.value.signatureEd25519, signaturePublicKeyHex = m.value.signaturePublicKeyHex, contentHash = manifest.contentHash ?: m.value.contentHash)
-                    } else {
-                        manifest
+            try {
+                val localVersion = downloads.localVersion(game.id)
+                Log.i("GameVerse", "playGame stage=download-session")
+                val manifestResult =
+                    withTimeoutOrNull(20_000) {
+                        io { api.createDownloadSession(current, game.id) }
+                    } ?: ApiResult.Err("Download session timed out")
+                val manifest =
+                    when (manifestResult) {
+                        is ApiResult.Ok -> manifestResult.value
+                        is ApiResult.Err -> {
+                            downloadProgress = null
+                            message = manifestResult.message
+                            return@launch
+                        }
                     }
-                is ApiResult.Err -> manifest
-            }
-            val localFile = downloads.localPackageFile(game.id)
-            if (localFile != null && localVersion == signedManifest.packageVersion) {
-                // Re-verify the cached package before every launch; a
-                // tampered/truncated file is discarded and re-downloaded.
-                val verified = io {
-                    downloads.verifyLocalPackage(game.id, signedManifest.contentHash)
+                // The download-session manifest carries no signature; the
+                // package manifest endpoint adds it (when signing is configured).
+                // Merge it in for the same version so it is format-checked and
+                // persisted with the package. Failure here is not fatal: the
+                // SHA-256 content-hash check still gates installation.
+                Log.i("GameVerse", "playGame stage=package-manifest version=" + manifest.packageVersion + " size=" + manifest.packageSize)
+                val manifestFetch =
+                    withTimeoutOrNull(20_000) {
+                        io { api.packageManifest(game.id) }
+                    } ?: ApiResult.Err("Package manifest timed out")
+                val signedManifest =
+                    when (val m = manifestFetch) {
+                        is ApiResult.Ok ->
+                            if (m.value.packageVersion == manifest.packageVersion) {
+                                manifest.copy(
+                                    signature = m.value.signature,
+                                    signatureEd25519 = m.value.signatureEd25519,
+                                    signaturePublicKeyHex = m.value.signaturePublicKeyHex,
+                                    contentHash = manifest.contentHash ?: m.value.contentHash,
+                                )
+                            } else {
+                                manifest
+                            }
+                        is ApiResult.Err -> manifest
+                    }
+                val localFile = downloads.localPackageFile(game.id)
+                if (localFile != null && localVersion == signedManifest.packageVersion) {
+                    // Re-verify the cached package before every launch; a
+                    // tampered/truncated file is discarded and re-downloaded.
+                    val verified =
+                        io {
+                            downloads.verifyLocalPackage(game.id, signedManifest.contentHash)
+                        }
+                    if (verified) {
+                        downloadProgress = null
+                        launchNative(game, localFile.absolutePath, signedManifest.entryScene)
+                        return@launch
+                    }
+                    downloads.deleteLocalPackage(game.id)
+                    message = "Cached package failed verification — downloading again"
                 }
-                if (verified) {
+                if (downloadCancelRequested) {
+                    // Cancel tapped during session/manifest stage, before
+                    // the transfer (and its cancel flag) existed.
                     downloadProgress = null
-                    launchNative(game, localFile.absolutePath, signedManifest.entryScene)
+                    message = "Download cancelled"
                     return@launch
                 }
-                downloads.deleteLocalPackage(game.id)
-                message = "Cached package failed verification — downloading again"
-            }
-            downloadProgress = DownloadProgress(game.id, 0, signedManifest.packageSize)
-            Log.i("GameVerse", "playGame stage=download url=" + signedManifest.downloadUrl)
-            val result = withTimeoutOrNull(120_000) { io {
-                downloads.download(signedManifest, current) { progress ->
-                    scope.launch { downloadProgress = progress }
+                // Wi-Fi-only preference: defer metered downloads (cached
+                // package above already launched without network).
+                val net = networkMonitor?.current()
+                if (settings.wifiOnlyDownloads && net != null && net.isMetered) {
+                    downloadProgress = null
+                    message = "Download over Wi-Fi only is on — connect to Wi-Fi to download"
+                    return@launch
                 }
-            } } ?: DownloadResult.Failure("Download timed out — try again")
-            downloadProgress = null
-            when (result) {
-                is DownloadResult.Success -> {
-                    withTimeoutOrNull(10_000) { io { api.recordInstall(current, game.id, result.version, result.sizeBytes) } }
-                    refreshInstalled()
-                    Log.i("GameVerse", "playGame stage=launch")
-                    launchNative(game, result.file.absolutePath, signedManifest.entryScene)
+                downloadProgress = DownloadProgress(game.id, 0, signedManifest.packageSize)
+                Log.i("GameVerse", "playGame stage=download url=" + signedManifest.downloadUrl)
+                // Delta update when backend advertises one and a base
+                // package exists; any failure falls back to full download.
+                val deltaManifest =
+                    signedManifest.deltaJson?.let {
+                        runCatching {
+                            com.gameverse.app.data.download.DeltaManifest.fromJson(
+                                game.id,
+                                org.json.JSONObject(it),
+                            )
+                        }.getOrNull()
+                    }
+                val baseFile = downloads.localPackageFile(game.id)
+                if (deltaManifest != null && baseFile != null &&
+                    localVersion == deltaManifest.baseVersion
+                ) {
+                    val deltaResult =
+                        withTimeoutOrNull(120_000) {
+                            io {
+                                com.gameverse.app.data.download.DeltaPatcher().update(
+                                    manifest = deltaManifest,
+                                    baseFile = baseFile,
+                                    targetFile = baseFile,
+                                    token = current,
+                                    fallback = null,
+                                    onProgress = { progress ->
+                                        scope.launch { downloadProgress = progress }
+                                    },
+                                    isCancelled = { downloadCancelRequested },
+                                )
+                            }
+                        }
+                    if (deltaResult is com.gameverse.app.data.download.DeltaResult.Success) {
+                        downloadProgress = null
+                        withTimeoutOrNull(10_000) {
+                            io {
+                                api.recordInstall(
+                                    current,
+                                    game.id,
+                                    signedManifest.packageVersion,
+                                    baseFile.length(),
+                                )
+                            }
+                        }
+                        refreshInstalled()
+                        launchNative(game, baseFile.absolutePath, signedManifest.entryScene)
+                        return@launch
+                    }
+                    if (downloadCancelRequested) {
+                        downloadProgress = null
+                        message = "Download cancelled"
+                        return@launch
+                    }
+                    Log.i("GameVerse", "delta update unavailable, full download")
                 }
-                is DownloadResult.Failure -> message = result.message
-                DownloadResult.Cancelled -> message = "Download cancelled"
+                val result =
+                    withTimeoutOrNull(120_000) {
+                        io {
+                            downloads.download(signedManifest, current) { progress ->
+                                val now = System.currentTimeMillis()
+                                val done =
+                                    progress.totalBytes > 0 &&
+                                        progress.bytesDownloaded >= progress.totalBytes
+                                if (done || now - lastProgressUiMs >= 200) {
+                                    lastProgressUiMs = now
+                                    scope.launch { downloadProgress = progress }
+                                }
+                            }
+                        }
+                    } ?: run {
+                        downloads.cancel(game.id)
+                        DownloadResult.Failure("Download timed out — try again")
+                    }
+                downloadProgress = null
+                when (result) {
+                    is DownloadResult.Success -> {
+                        withTimeoutOrNull(10_000) { io { api.recordInstall(current, game.id, result.version, result.sizeBytes) } }
+                        refreshInstalled()
+                        Log.i("GameVerse", "playGame stage=launch")
+                        launchNative(game, result.file.absolutePath, signedManifest.entryScene)
+                    }
+                    is DownloadResult.Failure -> message = result.message
+                    DownloadResult.Cancelled -> message = "Download cancelled"
+                }
+            } catch (e: CancellationException) {
+                downloadProgress = null
+                throw e
+            } catch (e: Exception) {
+                Log.e("GameVerse", "playGame failed", e)
+                downloadProgress = null
+                message = "Play failed: " + (e.message ?: e.javaClass.simpleName)
             }
-          } catch (e: Exception) {
-            Log.e("GameVerse", "playGame failed", e)
-            downloadProgress = null
-            message = "Play failed: " + (e.message ?: e.javaClass.simpleName)
-          }
         }
     }
 
+    /**
+     * Cancel the active download. This is the only transfer control
+     * the download manager supports — there is no pause/resume API,
+     * so the UI must not offer a working Pause. The partial .part
+     * file is kept and the next Play resumes it via HTTP Range.
+     */
     fun cancelDownload(gameId: String) {
+        if (downloadProgress?.gameId == gameId) {
+            downloadCancelRequested = true
+        }
         downloads.cancel(gameId)
     }
+
+    /** Pause/resume is not supported by the download manager. */
+    val downloadPauseSupported: Boolean get() = false
 
     fun deleteInstalled(gameId: String) {
         val current = token ?: return
         scope.launch {
-            downloads.deleteLocalPackage(gameId)
+            io { downloads.deleteLocalPackage(gameId) }
             io { api.deleteInstalledRecord(current, gameId) }
             refreshInstalled()
         }
@@ -724,22 +1174,30 @@ class AppState(
 
     fun localVersion(gameId: String): String? = downloads.localVersion(gameId)
 
-    private fun launchNative(game: Game, packagePath: String, entryScene: String) {
+    private suspend fun launchNative(
+        game: Game,
+        packagePath: String,
+        entryScene: String
+    ) {
         val character = user?.characterType ?: "boy"
-        val launched = NativeRuntime.launchGame(packagePath, entryScene, character)
+        // Package read/parse + resident mesh build on a worker
+        // thread: the UI (Resource loading bar) stays responsive
+        // instead of freezing for the whole native load.
+        val launched = io { NativeRuntime.launchGame(packagePath, entryScene, character) }
         val opener = onLaunchGame
-        message = when {
-            launched && opener != null -> {
-                opener(packagePath, entryScene, character, game.title, game.id)
-                "Opening native host for ${game.title} — scene + " +
-                    "runtime kernel loaded natively."
+        message =
+            when {
+                launched && opener != null -> {
+                    opener(packagePath, entryScene, character, game.title, game.id)
+                    "Opening native host for ${game.title} — scene + " +
+                        "runtime kernel loaded natively."
+                }
+                launched ->
+                    "${game.title} verified, but no host opener is wired."
+                else ->
+                    "${game.title} downloaded and verified. Native host " +
+                        "rejected the launch (${NativeRuntime.version()})."
             }
-            launched ->
-                "${game.title} verified, but no host opener is wired."
-            else ->
-                "${game.title} downloaded and verified. Native host " +
-                    "rejected the launch (${NativeRuntime.version()})."
-        }
     }
 
     /**
@@ -759,34 +1217,48 @@ class AppState(
             message = "Native host opener is not wired."
             return
         }
-        val installed = installedGames.firstOrNull {
-            downloads.localPackageFile(it.gameId) != null
-        }
-        if (installed != null) {
-            val file = downloads.localPackageFile(installed.gameId)!!
-            // Entry scene is declared by the package manifest; the
-            // native loader reads it from the package when blank for
-            // v2 containers and defaults scenes/main.scene for v1.
-            if (!NativeRuntime.launchGame(file.absolutePath, "", character)) {
-                message = "Native host rejected ${installed.title} " +
-                    "(${NativeRuntime.version()})"
-                return
+        // Native package load on a worker thread (see launchNative).
+        scope.launch {
+            val found =
+                io {
+                    installedGames.firstNotNullOfOrNull { entry ->
+                        downloads.localPackageFile(entry.gameId)?.let { entry to it }
+                    }
+                }
+            if (found != null) {
+                val (installed, file) = found
+                // Entry scene is declared by the package manifest; the
+                // native loader reads it from the package when blank for
+                // v2 containers and defaults scenes/main.scene for v1.
+                val launched =
+                    io {
+                        NativeRuntime.launchGame(file.absolutePath, "", character)
+                    }
+                if (!launched) {
+                    message = "Native host rejected ${installed.title} " +
+                        "(${NativeRuntime.version()})"
+                    return@launch
+                }
+                opener(
+                    file.absolutePath,
+                    "",
+                    character,
+                    "${installed.title} (host test)",
+                    installed.gameId,
+                )
+                message = "Native host test with downloaded ${installed.title} " +
+                    "v${installed.version}."
+                return@launch
             }
-            opener(
-                file.absolutePath, "", character,
-                "${installed.title} (host test)", installed.gameId,
-            )
-            message = "Native host test with downloaded ${installed.title} " +
-                "v${installed.version}."
-            return
+            val launched = io { NativeRuntime.launchGame("", "", character) }
+            if (!launched) {
+                message = "Native host unavailable (${NativeRuntime.version()})"
+                return@launch
+            }
+            opener("", "", character, "Native host test", "")
+            message = "No downloaded game on this device — showing the " +
+                "built-in MVP test scene only."
         }
-        if (!NativeRuntime.launchGame("", "", character)) {
-            message = "Native host unavailable (${NativeRuntime.version()})"
-            return
-        }
-        opener("", "", character, "Native host test", "")
-        message = "No downloaded game on this device — showing the " +
-            "built-in MVP test scene only."
     }
 
     /**
@@ -798,34 +1270,64 @@ class AppState(
         if (save == null) return emptyList()
         val lines = mutableListOf<String>()
         for (key in listOf("inventory", "items", "bag", "decorations", "ownedItems")) {
-            val array = save.optJSONArray(key) ?: continue
-            for (i in 0 until minOf(array.length(), 20)) {
-                val item = array.optJSONObject(i)
-                lines += if (item != null) {
-                    val name = item.optString("name").ifEmpty {
-                        item.optString("id").ifEmpty {
-                            item.optString("itemId").ifEmpty { "$key entry" }
-                        }
+            when (val v = save.opt(key)) {
+                is org.json.JSONArray -> {
+                    for (i in 0 until minOf(v.length(), 20)) {
+                        val item = v.optJSONObject(i)
+                        lines +=
+                            if (item != null) {
+                                val name =
+                                    item.optString("name").ifEmpty {
+                                        item.optString("id").ifEmpty {
+                                            item.optString("itemId").ifEmpty { "$key entry" }
+                                        }
+                                    }
+                                val count = item.optInt("count", item.optInt("quantity", 0))
+                                if (count > 1) "$name ×$count" else name
+                            } else {
+                                v.optString(i).ifEmpty { "$key entry" }
+                            }
+                        if (lines.size >= 40) return lines
                     }
-                    val count = item.optInt("count", item.optInt("quantity", 0))
-                    if (count > 1) "$name ×$count" else name
-                } else {
-                    array.optString(i).ifEmpty { "$key entry" }
                 }
-                if (lines.size >= 40) return lines
-            }
-            val obj = save.optJSONObject(key)
-            if (obj != null) {
-                val keys = obj.keys()
-                while (keys.hasNext() && lines.size < 40) {
-                    val name = keys.next()
-                    val count = obj.optInt(name, 0)
-                    lines += if (count > 1) "$name ×$count" else name
+                is org.json.JSONObject -> {
+                    val keys = v.keys()
+                    while (keys.hasNext() && lines.size < 40) {
+                        val name = keys.next()
+                        val count = v.optInt(name, 0)
+                        lines += if (count > 1) "$name ×$count" else name
+                    }
                 }
+                else -> Unit
             }
         }
         return lines
     }
 
+    fun showMessage(text: String) {
+        message = text
+    }
+
+    fun clearMessage() {
+        message = null
+    }
+
+    private fun beginLoading() {
+        loadingCount++
+    }
+
+    private fun endLoading() {
+        loadingCount = (loadingCount - 1).coerceAtLeast(0)
+    }
+
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private companion object {
+        const val MAX_RECENT_SEARCHES = 10
+    }
 }
+
+/** Deprecated alias kept during the MVVM migration; new code uses
+ *  the feature ViewModels in ui/vm over [ShellRepository]. */
+@Deprecated("Use feature ViewModels (ui/vm) over ShellRepository")
+typealias AppState = ShellRepository

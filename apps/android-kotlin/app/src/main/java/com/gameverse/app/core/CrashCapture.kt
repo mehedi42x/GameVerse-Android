@@ -17,38 +17,66 @@ import java.io.File
  *    "CRASH: native signal N at stage: ..." (crash_capture.hpp).
  * MainActivity reads the file on launch: a CRASH/Java entry is shown
  * in a dialog and cleared; a lone stage line (clean exit) is dropped.
+ *
+ * The uncaught-exception handler must never call into native code:
+ * the crashing thread may already hold the native host mutex, so a
+ * JNI status call from the handler could deadlock and lose the
+ * crash record entirely. Instead [refreshSnapshot] samples the
+ * native status strings during normal operation (install + the
+ * GameActivity status tick) into volatile fields, and the handler
+ * only reads those cached values — no JNI, no locks.
  */
 object CrashCapture {
-
+    @Volatile
     private var installed = false
 
+    /** Last sampled native status; read lock-free by the handler. */
+    @Volatile
+    private var cachedRendererStatus: String = "native: not sampled yet"
+
+    @Volatile
+    private var cachedSessionStatus: String = "session: not sampled yet"
+
     fun file(context: Context): File = File(context.filesDir, "last_crash.txt")
+
+    /**
+     * Sample native renderer/session status into the cache the
+     * crash handler reads. Call periodically from normal (non-crash)
+     * code; cheap string reads, safe from any thread.
+     */
+    fun refreshSnapshot() {
+        runCatching { cachedRendererStatus = NativeRuntime.rendererStatus() }
+        runCatching { cachedSessionStatus = NativeRuntime.sessionStatus() }
+    }
 
     fun install(context: Context) {
         // Native side first: arm breadcrumbs + signal handler even if
         // the Java handler was already installed by another activity.
         NativeRuntime.setCrashLogPath(file(context).absolutePath)
-        if (installed) return
-        installed = true
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        val appContext = context.applicationContext
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                file(appContext).writeText(
-                    buildString {
-                        appendLine("CRASH: Java exception on thread ${thread.name}")
-                        appendLine(error.toString())
-                        appendLine(error.stackTraceToString())
-                        runCatching {
-                            appendLine("native: ${NativeRuntime.rendererStatus()}")
-                            appendLine("session: ${NativeRuntime.sessionStatus()}")
-                        }
-                    },
-                )
-            } catch (e: Exception) {
-                // Recording must never mask the original crash.
+        refreshSnapshot()
+        synchronized(this) {
+            if (installed) return
+            installed = true
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            val appContext = context.applicationContext
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    file(appContext).writeText(
+                        buildString {
+                            appendLine("CRASH: Java exception on thread ${thread.name}")
+                            appendLine(error.toString())
+                            appendLine(error.stackTraceToString())
+                            // Cached snapshots only — never JNI here
+                            // (deadlock risk, see class doc).
+                            appendLine("native: $cachedRendererStatus")
+                            appendLine("session: $cachedSessionStatus")
+                        },
+                    )
+                } catch (e: Exception) {
+                    // Recording must never mask the original crash.
+                }
+                previous?.uncaughtException(thread, error)
             }
-            previous?.uncaughtException(thread, error)
         }
     }
 

@@ -1,3 +1,3 @@
 # GAMEVERSE_ANDROID_ARCHITECTURE
 
-Current Capacitor APK preserved. apps/android-kotlin Compose scaffold, NDK/JNI to native engine planned, not yet replacing APK.
+Kotlin native app only (`apps/android-kotlin/`, Compose + NDK/JNI/Vulkan). The old Capacitor app was removed 2026-12-18.

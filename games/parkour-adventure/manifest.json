@@ -14,7 +14,7 @@
   "maxPlayers": 20,
   "sceneFormat": "3d",
   "title": "Parkour Adventure",
-  "version": "1.2.1",
+  "version": "1.2.3",
   "runtime": {
     "version": 1,
     "capabilities": [

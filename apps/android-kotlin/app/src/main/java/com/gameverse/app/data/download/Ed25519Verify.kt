@@ -17,39 +17,52 @@ import java.security.MessageDigest
 object Ed25519Verify {
     private val P: BigInteger =
         BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
-    private val L: BigInteger = BigInteger.ONE.shiftLeft(252)
-        .add(BigInteger("27742317777372353535851937790883648493"))
-    private val D: BigInteger = BigInteger(
-        "37095705934669439343138083508754565189542113879843219016388785533085940283555",
-    )
-    private val I: BigInteger = BigInteger(
-        "19681161376707505956807079304988542015446066515923890162744021073123829784752",
-    )
-    private val BX = BigInteger(
-        "15112221349535400772501151409588531511454012693041857206046113283949847762202",
-    )
-    private val BY = BigInteger(
-        "46316835694926478169428394003475163141307993866256225615783033603165251855960",
-    )
+    private val L: BigInteger =
+        BigInteger.ONE.shiftLeft(252)
+            .add(BigInteger("27742317777372353535851937790883648493"))
+    private val D: BigInteger =
+        BigInteger(
+            "37095705934669439343138083508754565189542113879843219016388785533085940283555",
+        )
+    private val I: BigInteger =
+        BigInteger(
+            "19681161376707505956807079304988542015446066515923890162744021073123829784752",
+        )
+    private val BX =
+        BigInteger(
+            "15112221349535400772501151409588531511454012693041857206046113283949847762202",
+        )
+    private val BY =
+        BigInteger(
+            "46316835694926478169428394003475163141307993866256225615783033603165251855960",
+        )
 
     private data class Point(val x: BigInteger, val y: BigInteger)
 
     private fun mod(a: BigInteger): BigInteger = a.mod(P)
 
-    private fun add(p: Point, q: Point): Point {
+    private fun add(
+        p: Point,
+        q: Point
+    ): Point {
         val t = mod(D.multiply(p.x).multiply(q.x).multiply(p.y).multiply(q.y))
-        val x = mod(
-            p.x.multiply(q.y).add(q.x.multiply(p.y))
-                .multiply(BigInteger.ONE.add(t).modInverse(P)),
-        )
-        val y = mod(
-            p.y.multiply(q.y).add(p.x.multiply(q.x))
-                .multiply(BigInteger.ONE.subtract(t).modInverse(P)),
-        )
+        val x =
+            mod(
+                p.x.multiply(q.y).add(q.x.multiply(p.y))
+                    .multiply(BigInteger.ONE.add(t).modInverse(P)),
+            )
+        val y =
+            mod(
+                p.y.multiply(q.y).add(p.x.multiply(q.x))
+                    .multiply(BigInteger.ONE.subtract(t).modInverse(P)),
+            )
         return Point(x, y)
     }
 
-    private fun mul(p: Point, e: BigInteger): Point {
+    private fun mul(
+        p: Point,
+        e: BigInteger
+    ): Point {
         var result = Point(BigInteger.ZERO, BigInteger.ONE)
         var addend = p
         var k = e
@@ -79,10 +92,11 @@ object Ed25519Verify {
         if (y >= P) return null
         // x^2 = (y^2 - 1) / (d*y^2 + 1)
         val y2 = mod(y.multiply(y))
-        val xx = mod(
-            y2.subtract(BigInteger.ONE)
-                .multiply(mod(D.multiply(y2).add(BigInteger.ONE)).modInverse(P)),
-        )
+        val xx =
+            mod(
+                y2.subtract(BigInteger.ONE)
+                    .multiply(mod(D.multiply(y2).add(BigInteger.ONE)).modInverse(P)),
+            )
         var x = xx.modPow(P.add(BigInteger.valueOf(3)).shiftRight(3), P)
         if (mod(x.multiply(x)) != xx) x = mod(x.multiply(I))
         if (mod(x.multiply(x)) != xx) return null
@@ -91,7 +105,13 @@ object Ed25519Verify {
         return Point(x, y)
     }
 
-    fun verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
+    // detekt: Guard-clause cryptographic validation.
+    @Suppress("ReturnCount")
+    fun verify(
+        publicKey: ByteArray,
+        message: ByteArray,
+        signature: ByteArray
+    ): Boolean {
         return try {
             if (publicKey.size != 32 || signature.size != 64) return false
             val a = decodePoint(publicKey) ?: return false
@@ -99,11 +119,12 @@ object Ed25519Verify {
             val r = decodePoint(rBytes) ?: return false
             val s = decodeInt(signature.copyOfRange(32, 64))
             if (s >= L) return false
-            val h = MessageDigest.getInstance("SHA-512").apply {
-                update(rBytes)
-                update(publicKey)
-                update(message)
-            }.digest()
+            val h =
+                MessageDigest.getInstance("SHA-512").apply {
+                    update(rBytes)
+                    update(publicKey)
+                    update(message)
+                }.digest()
             val k = decodeInt(h)
             val left = mul(Point(BX, BY), s)
             val right = add(r, mul(a, k))
