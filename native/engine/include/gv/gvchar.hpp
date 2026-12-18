@@ -9,8 +9,12 @@
 // Sections: pos f32x3, nrm i8x3, uv u16x2, joints u8x4, weights u8x4,
 // idx u16, ibm f32x16/joint, clip_<name> i16 (per frame per joint:
 // tx,ty,tz in mm, qx,qy,qz,qw in 1/32767). Clips: idle/walk/run/
-// sit/prone/crawl at header fps; jump is a pose blend (no jump clip
-// in the supplied assets), exactly as shipped.
+// prone/crawl at header fps. Sit is a NEW procedural pose built
+// here (owner order 2026-12-18: old sit clip discarded, it floated
+// at chair height with no chair); jump blends idle + procedural
+// sit. Animation time is the speed-matched anim clock from the
+// session (Capacitor gvAnimRate + per-clip scales below), so gait
+// stride matches ground speed exactly.
 //
 // This layer proves the native character input path headlessly
 // (parse, sample, blend, CPU-skin bounds). Mesh extraction +
@@ -44,6 +48,7 @@ class GvChar {
   std::string error;
   int verts = 0, tris = 0, joints = 0, fps = 15;
   std::vector<int> parent;
+  std::vector<std::string> names;
   std::map<std::string, GvCharClip> clips;
 
   static GvChar parse(std::span<const std::uint8_t> bytes) {
@@ -93,6 +98,19 @@ class GvChar {
     for (int i = 0; i < out.joints; i++)
       if (out.parent[i] < -1 || out.parent[i] >= i)
         return fail("gvchar parent table not topological");
+
+    // names: ["Hips","Spine",...] (procedural sit finds joints by name)
+    {
+      std::string_view namesArr = detail::jsonBlock(head, "names", '[', ']');
+      for (size_t i = 0; i < namesArr.size();) {
+        size_t q1 = namesArr.find('"', i);
+        if (q1 == std::string_view::npos) break;
+        size_t q2 = namesArr.find('"', q1 + 1);
+        if (q2 == std::string_view::npos) break;
+        out.names.emplace_back(namesArr.substr(q1 + 1, q2 - q1 - 1));
+        i = q2 + 1;
+      }
+    }
 
     // sections: {"name":[offset,length],...}
     std::string_view sections =
@@ -170,8 +188,8 @@ class GvChar {
       }
       i = brace + obj.size();
     }
-    for (const char* required :
-         {"idle", "walk", "run", "sit", "prone", "crawl"})
+    // Sit clip intentionally NOT required: procedural sit below.
+    for (const char* required : {"idle", "walk", "run", "prone", "crawl"})
       if (!out.clips.count(required))
         return fail("gvchar required clip missing");
 
@@ -183,15 +201,19 @@ class GvChar {
   // Bone matrices (column-major 4x4 per joint) for a pose at time t,
   // crossfading from the previous pose like the shipped rig. Jump
   // blends run+idle (no jump clip). Returns false if not loaded.
-  bool samplePose(Pose pose, float timeSec, Pose prevPose, float blend01,
-                  std::vector<std::array<float, 16>>& bonesOut) const {
+  // animT: speed-matched animation clock (session::animTime), NOT
+  // wall seconds. speed: ground m/s for idle/walk/run blending
+  // (-1 = nominal speed for the pose, remote players).
+  bool samplePose(Pose pose, float animT, Pose prevPose, float blend01,
+                  std::vector<std::array<float, 16>>& bonesOut,
+                  float speed = -1.f) const {
     if (!ok) return false;
     std::vector<std::array<float, 7>> trs(joints);
-    sampleTrs(pose, timeSec, trs);
+    sampleTrs(pose, animT, speed, trs);
     float b = bounds::clampFinite(blend01, 0.f, 1.f, 1.f);
     if (b < 1.f && prevPose != pose) {
       std::vector<std::array<float, 7>> prev(joints);
-      sampleTrs(prevPose, timeSec, prev);
+      sampleTrs(prevPose, animT, speed, prev);
       for (int j = 0; j < joints; j++) {
         for (int k = 0; k < 3; k++)
           trs[j][k] = prev[j][k] + (trs[j][k] - prev[j][k]) * b;
@@ -312,32 +334,136 @@ class GvChar {
         trs[j][6] = 1.f;
     }
   }
-  void sampleTrs(Pose pose, float timeSec,
+  int jointIndex(const char* name) const {
+    for (int i = 0; i < static_cast<int>(names.size()); i++)
+      if (names[i] == name) return i;
+    return -1;
+  }
+  static std::array<float, 4> axisQuat(float ax, float ay, float az,
+                                       float deg) {
+    float half = deg * 0.008726646f;  // deg -> rad/2
+    float s = std::sin(half);
+    return {ax * s, ay * s, az * s, std::cos(half)};
+  }
+  // NEW procedural sit (old sit clip discarded): floor sit, hips
+  // lowered to shin height, thighs forward horizontal, shins down,
+  // feet flat on the ground, forearms resting toward knees, gentle
+  // breathing. Model faces +X, up +Y: rotating a leg about +Z by
+  // +88deg swings it from pointing down to pointing forward.
+  void proceduralSit(float animT,
+                     std::vector<std::array<float, 7>>& trs) const {
+    sampleClip("idle", animT * 1.67f, trs);  // natural upper body
+    float breathe = std::sin(animT * 2.2f) * 0.004f;
+    int hips = jointIndex("Hips");
+    if (hips >= 0) {
+      trs[hips][0] = 0.f;
+      trs[hips][1] = 0.30f + breathe;  // shin length: feet reach y~0
+      trs[hips][2] = 0.f;
+      auto q = axisQuat(0, 0, 1, 4.f);  // slight forward lean
+      trs[hips][3] = q[0]; trs[hips][4] = q[1];
+      trs[hips][5] = q[2]; trs[hips][6] = q[3];
+    }
+    for (const char* side : {"Right", "Left"}) {
+      std::string up = std::string(side) + "UpLeg";
+      std::string leg = std::string(side) + "Leg";
+      std::string foot = std::string(side) + "Foot";
+      std::string fore = std::string(side) + "ForeArm";
+      int ui = jointIndex(up.c_str()), li = jointIndex(leg.c_str());
+      int fi = jointIndex(foot.c_str()), ai = jointIndex(fore.c_str());
+      if (ui >= 0) {
+        auto q = axisQuat(0, 0, 1, 88.f);  // thigh forward
+        trs[ui][3] = q[0]; trs[ui][4] = q[1];
+        trs[ui][5] = q[2]; trs[ui][6] = q[3];
+      }
+      if (li >= 0) {
+        auto q = axisQuat(0, 0, 1, -88.f);  // shin straight down
+        trs[li][3] = q[0]; trs[li][4] = q[1];
+        trs[li][5] = q[2]; trs[li][6] = q[3];
+      }
+      if (fi >= 0) {  // foot flat
+        trs[fi][3] = 0.f; trs[fi][4] = 0.f;
+        trs[fi][5] = 0.f; trs[fi][6] = 1.f;
+      }
+      if (ai >= 0) {  // forearm forward onto thigh
+        auto q = axisQuat(0, 0, 1, 42.f);
+        // Compose with idle forearm rotation (q * idle).
+        float x = trs[ai][3], y = trs[ai][4], z = trs[ai][5],
+              w = trs[ai][6];
+        trs[ai][3] = q[3] * x + q[0] * w + q[1] * z - q[2] * y;
+        trs[ai][4] = q[3] * y - q[0] * z + q[1] * w + q[2] * x;
+        trs[ai][5] = q[3] * z + q[0] * y - q[1] * x + q[2] * w;
+        trs[ai][6] = q[3] * w - q[0] * x - q[1] * y - q[2] * z;
+      }
+    }
+  }
+  static void blendInto(std::vector<std::array<float, 7>>& acc,
+                        const std::vector<std::array<float, 7>>& src,
+                        float weight, bool first) {
+    for (size_t j = 0; j < acc.size(); j++) {
+      if (first) {
+        for (int k = 0; k < 3; k++) acc[j][k] = src[j][k] * weight;
+        for (int k = 3; k < 7; k++) acc[j][k] = src[j][k] * weight;
+        continue;
+      }
+      for (int k = 0; k < 3; k++) acc[j][k] += src[j][k] * weight;
+      float dot = 0;
+      for (int k = 3; k < 7; k++) dot += acc[j][k] * src[j][k];
+      float sign = dot < 0 ? -1.f : 1.f;
+      for (int k = 3; k < 7; k++) acc[j][k] += sign * src[j][k] * weight;
+    }
+  }
+  static void normalizeQuats(std::vector<std::array<float, 7>>& trs) {
+    for (auto& t : trs) {
+      float len = std::sqrt(t[3] * t[3] + t[4] * t[4] + t[5] * t[5] +
+                            t[6] * t[6]);
+      if (len > 0)
+        for (int k = 3; k < 7; k++) t[k] /= len;
+      else
+        t[6] = 1.f;
+    }
+  }
+  // Exact Capacitor queueRigged blending + clip time scales:
+  // idle animT*1.67, walk animT*0.97, run animT*0.52,
+  // prone/crawl animT*0.9; moveW/runW from ground speed.
+  void sampleTrs(Pose pose, float animT, float speed,
                  std::vector<std::array<float, 7>>& trs) const {
     if (pose == Pose::Jump) {
-      // No jump clip in the supplied assets: pose-blend run+idle,
-      // matching the shipped character system.
-      std::vector<std::array<float, 7>> run(joints), idle(joints);
-      sampleClip("run", timeSec, run);
-      sampleClip("idle", timeSec, idle);
-      for (int j = 0; j < joints; j++) {
-        for (int k = 0; k < 3; k++)
-          trs[j][k] = run[j][k] * 0.6f + idle[j][k] * 0.4f;
-        float dot = 0;
-        for (int k = 3; k < 7; k++) dot += run[j][k] * idle[j][k];
-        float sign = dot < 0 ? -1.f : 1.f;
-        float len = 0;
-        for (int k = 3; k < 7; k++) {
-          trs[j][k] = run[j][k] * 0.6f + sign * idle[j][k] * 0.4f;
-          len += trs[j][k] * trs[j][k];
-        }
-        len = std::sqrt(len);
-        if (len > 0)
-          for (int k = 3; k < 7; k++) trs[j][k] /= len;
-      }
+      // Airborne: jump pose only (idle + procedural-sit knees bent).
+      std::vector<std::array<float, 7>> idle(joints), sit(joints);
+      sampleClip("idle", 0.35f, idle);
+      proceduralSit(0.2f, sit);
+      blendInto(trs, idle, 0.62f, true);
+      blendInto(trs, sit, 0.38f, false);
+      normalizeQuats(trs);
       return;
     }
-    sampleClip(poseName(pose), timeSec, trs);
+    if (pose == Pose::Sit) {
+      proceduralSit(animT, trs);
+      return;
+    }
+    if (pose == Pose::Lie || pose == Pose::Crawl) {
+      sampleClip(poseName(pose), animT * 0.9f, trs);
+      return;
+    }
+    float sp = speed >= 0.f ? speed
+               : pose == Pose::Run ? 6.f
+               : pose == Pose::Walk ? 4.2f : 0.f;
+    float moveW = std::clamp((sp - 0.18f) / 1.0f, 0.f, 1.f);
+    float runW = std::clamp((sp - 4.6f) / 1.2f, 0.f, 1.f);
+    struct Part { const char* clip; float t; float w; };
+    Part parts[3] = {{"idle", animT * 1.67f, (1 - moveW) * (1 - runW)},
+                     {"walk", animT * 0.97f, moveW * (1 - runW)},
+                     {"run", animT * 0.52f, runW}};
+    bool first = true;
+    for (const Part& part : parts) {
+      if (part.w < 0.001f) continue;
+      std::vector<std::array<float, 7>> src(joints);
+      sampleClip(part.clip, part.t, src);
+      blendInto(trs, src, part.w, first);
+      first = false;
+    }
+    if (first) sampleClip("idle", animT * 1.67f, trs);
+    normalizeQuats(trs);
   }
   static std::array<float, 16> trsToMat(const std::array<float, 7>& t) {
     float x = t[3], y = t[4], z = t[5], w = t[6];

@@ -227,11 +227,11 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             )
             // Chat top-left; mic + speaker beside it.
             addView(
-                iconButton("icons/chat.png", "Chat") { togglePanel(chatPanel) },
+                iconButton("hud/chat.png", "Chat") { togglePanel(chatPanel) },
                 corner(Gravity.TOP or Gravity.START, 12, 12),
             )
             addView(
-                iconButton("icons/mic.png", "Voice") { onMicPressed() },
+                iconButton("hud/mic.png", "Voice") { onMicPressed() },
                 corner(Gravity.TOP or Gravity.START, 68, 12),
             )
             addView(
@@ -245,7 +245,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             )
             // Settings top-right.
             addView(
-                iconButton("icons/settings.png", "Settings") {
+                iconButton("hud/settings.png", "Settings") {
                     togglePanel(settingsPanel)
                 },
                 corner(Gravity.TOP or Gravity.END, 12, 12),
@@ -261,7 +261,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                     .apply { setMargins(dp(18), dp(18), dp(18), dp(18)) },
             )
             // Run on the left side, above the joystick.
-            val runButton = controlButton("controls/run.webp", "Run")
+            val runButton = controlButton("hud/run.png", "Run")
             bindHoldButton(runButton, NativeRuntime.BTN_RUN)
             hudButtons["run"]=runButton
             addView(
@@ -271,15 +271,15 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             )
             // Sit bottom-right corner; Jump above Sit; Lie left of Sit;
             // contextual action left of Jump, above Lie. All 64dp.
-            val sitButton = controlButton("controls/sit.webp", "Sit")
+            val sitButton = controlButton("hud/sit.png", "Sit")
             bindHoldButton(sitButton, NativeRuntime.BTN_SIT)
             hudButtons["sit"]=sitButton
             addView(sitButton, bottomEnd(12, 12))
-            val jumpButton = controlButton("controls/jump.webp", "Jump")
+            val jumpButton = controlButton("hud/jump.png", "Jump")
             bindHoldButton(jumpButton, NativeRuntime.BTN_JUMP)
             hudButtons["jump"]=jumpButton
             addView(jumpButton, bottomEnd(12, 88))
-            val lieButton = controlButton("controls/lie.webp", "Lie")
+            val lieButton = controlButton("hud/lie.png", "Lie")
             bindHoldButton(lieButton, NativeRuntime.BTN_LIE)
             hudButtons["lie"]=lieButton
             addView(lieButton, bottomEnd(88, 12))
@@ -635,27 +635,18 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    // In-game settings: same options/defaults/ranges as Capacitor
-    // settingsPopup (Graphics Low/High/Ultra, zoom 33-133, sens
-    // 20-300, follow, Sound, Volume, Voice mic, Show FPS, Restart,
-    // Leave at top). Controls edit-buttons not yet in native HUD.
+    // In-game settings: ONLY exit, sensitivity, camera zoom,
+    // graphics, FPS show, custom HUD (owner order 2026-12-18).
     private fun buildSettingsPanel(): LinearLayout = panel().apply {
         visibility = View.GONE
         val headRow = LinearLayout(this@GameActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(panelTitle("Settings"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(iconButton("icons/leave.webp", "Leave game") { finish() },
-                LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(overlayButton("✕") { this@apply.visibility = View.GONE })
+            addView(iconButton("hud/exit.png", "Exit") { finish() },
+                LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         addView(headRow)
-        fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit) {
-            val b = overlayButton("") {}
-            fun refresh() { b.text = "$label: ${if (get()) "on" else "off"}" }
-            b.setOnClickListener { set(!get()); saveAndApplySettings(); refresh() }
-            refresh(); addView(b)
-        }
         fun slider(label: String, min: Int, max: Int, get: () -> Int, set: (Int) -> Unit) {
             val t = panelText("")
             fun refresh() { t.text = "$label: ${get()}%" }
@@ -672,6 +663,12 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 })
             })
         }
+        slider("Sensitivity", 20, 300, { settings.cameraSensitivityPercent }) {
+            settings = settings.copy(cameraSensitivityPercent = it)
+        }
+        slider("Camera zoom", 33, 133, { settings.cameraDistancePercent }) {
+            settings = settings.copy(cameraDistancePercent = it)
+        }
         val qualityButton = overlayButton("") {}
         fun refreshQuality() {
             qualityButton.text = "Graphics: ${settings.graphicsQuality.name.lowercase()}"
@@ -686,39 +683,16 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             saveAndApplySettings(); refreshQuality()
         }
         refreshQuality(); addView(qualityButton)
-        slider("Camera zoom", 33, 133, { settings.cameraDistancePercent }) {
-            settings = settings.copy(cameraDistancePercent = it)
+        val fpsButton = overlayButton("") {}
+        fun refreshFps() {
+            fpsButton.text = "Show FPS: ${if (settings.showFps) "on" else "off"}"
         }
-        slider("Camera sensitivity", 20, 300, { settings.cameraSensitivityPercent }) {
-            settings = settings.copy(cameraSensitivityPercent = it)
+        fpsButton.setOnClickListener {
+            settings = settings.copy(showFps = !settings.showFps)
+            saveAndApplySettings(); refreshFps()
         }
-        toggle("Camera follow", { settings.smoothCameraFollow }) {
-            settings = settings.copy(smoothCameraFollow = it)
-        }
-        toggle("Invert camera", { settings.invertCamera }) {
-            settings = settings.copy(invertCamera = it)
-        }
-        toggle("Sound", { settings.soundEffectsEnabled }) {
-            settings = settings.copy(soundEffectsEnabled = it)
-        }
-        toggle("Music", { settings.musicEnabled }) {
-            settings = settings.copy(musicEnabled = it)
-        }
-        slider("Volume", 0, 100, { settings.volumePercent }) {
-            settings = settings.copy(volumePercent = it)
-        }
-        toggle("Voice mic", { settings.voiceEnabled }) {
-            settings = settings.copy(voiceEnabled = it)
-        }
-        toggle("Show FPS", { settings.showFps }) {
-            settings = settings.copy(showFps = it)
-        }
-        slider("Resolution", 50, 100, { settings.resolutionPercent }) {
-            settings = settings.copy(resolutionPercent = it); applyResolution()
-        }
-        addView(overlayButton("Custom HUD: Edit buttons") { startHudEdit() })
-        addView(overlayButton("Restart") { recreate() })
-        addView(overlayButton("Close") { visibility = View.GONE })
+        refreshFps(); addView(fpsButton)
+        addView(overlayButton("Custom HUD") { startHudEdit() })
     }
 
     private fun togglePanel(panel: View) {
@@ -1259,8 +1233,8 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             setOnClickListener { onClick(it) }
         }
 
-    /** Engine control button: exact Capacitor icon, transparent glass
-     *  + blue rim, press = glow only (no scale), instant on touch. */
+    /** Engine control button: new transparent icon (no background
+     *  fill at all), press = glow ring only (no scale), instant. */
     private fun controlButton(assetPath: String, label: String): ImageButton {
         val button = ImageButton(this).apply {
             contentDescription = label
@@ -1283,9 +1257,9 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
         return android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed),
-                shape(Color.argb(0x55,0x38,0xBD,0xF8), Color.rgb(0xBA,0xE6,0xFD), 3))
+                shape(Color.argb(0x33,0x38,0xBD,0xF8), Color.rgb(0xBA,0xE6,0xFD), 3))
             addState(intArrayOf(),
-                shape(Color.argb(0x33,0x16,0x1D,0x33), Color.rgb(0x38,0xBD,0xF8), 2))
+                shape(Color.TRANSPARENT, Color.TRANSPARENT, 0))
         }
     }
 
@@ -1380,7 +1354,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
             ImageButton(this).apply {
                 setImageBitmap(bitmap)
                 scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-                background = pillBackground()
+                background = glassButtonBackground()
                 contentDescription = label
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 setOnClickListener { onClick() }
@@ -1481,7 +1455,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
     ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val baseBitmap = try {
-            assets.open("controls/joystick.webp").use { BitmapFactory.decodeStream(it) }
+            assets.open("hud/joystick.png").use { BitmapFactory.decodeStream(it) }
         } catch (e: Exception) { null }
         private var knobX = 0f
         private var knobY = 0f
@@ -1496,13 +1470,7 @@ class GameActivity : ComponentActivity(), Choreographer.FrameCallback {
                 canvas.drawBitmap(baseBitmap, null,
                     android.graphics.RectF(cx-radius, cy-radius, cx+radius, cy+radius), paint)
             }
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(2).toFloat()
-            paint.color = Color.argb(0xAA, 0x7C, 0x5C, 0xFF)
-            canvas.drawCircle(cx, cy, radius, paint)
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb(0x66, 0x16, 0x1D, 0x33)
-            canvas.drawCircle(cx, cy, radius, paint)
             paint.color = Color.argb(0xCC, 0x7C, 0x5C, 0xFF)
             canvas.drawCircle(
                 cx + knobX * radius * 0.62f,

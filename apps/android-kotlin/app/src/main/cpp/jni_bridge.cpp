@@ -498,9 +498,10 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
   if (h.character_asset.ok && h.character_mesh.ok) {
     std::vector<std::array<float, 16>> bones;
     if (h.character_asset.samplePose(h.session.pose(),
-                                     float(h.session.elapsed()),
+                                     float(h.session.animTime()),
                                      h.session.prevPose(),
-                                     h.session.poseBlend(), bones)) {
+                                     h.session.poseBlend(), bones,
+                                     h.session.speed())) {
       frame.hasCharacter = true;
       frame.charYaw = h.session.facingYaw();
       gv::render::Mat4 model =
@@ -542,7 +543,7 @@ Java_com_gameverse_app_nativebridge_NativeRuntime_nativeRenderFrame(
     for (const Host::RemotePlayer& remote : h.remote_players) {
       gv::session::Pose pose = remotePose(remote.state);
       std::vector<std::array<float, 16>> bones;
-      float phase = float(h.session.elapsed()) + remote.slot * 0.37f;
+      float phase = float(h.session.animTime()) + remote.slot * 0.37f;
       if (!h.character_asset.samplePose(pose, phase, pose, 1.f, bones))
         continue;
       gv::render::Mat4 model = gv::render::characterModel(
