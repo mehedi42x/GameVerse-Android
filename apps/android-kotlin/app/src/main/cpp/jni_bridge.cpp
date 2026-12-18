@@ -33,6 +33,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -80,6 +81,7 @@ struct Host {
   bool atlas_is_real = false;
   gv::Vec3 mesh_center{1e9f, 0, 1e9f};
   double mesh_age = 1e9;
+  std::uint64_t mesh_hash = 0;
   std::vector<gv::render::SceneVertex> cpu_char_vertices;
   // Remote players from room snapshots (Kotlin setRemotePlayers,
   // stride 6 floats: slot, x, y, z, yaw, state). Replaced wholesale
@@ -114,11 +116,32 @@ gv::session::Pose remotePose(int state) {
 // key inside the renderer across rebuilds).
 void rebuildSceneMesh(Host& h) {
   gv::session::DrawList dl = h.session.drawList();
+  // Skip the rebuild entirely when the streamed set is unchanged
+  // (small maps fit inside the load radius: crossing the 48 m
+  // rebuild threshold then rebuilt + re-uploaded an identical
+  // multi-MB mesh, a 100 ms frame = the 8-10 FPS dip).
+  std::uint64_t hash = dl.boxes.size() * 1469598103934665603ull;
+  for (const auto& b : dl.boxes) {
+    auto mix = [&](float v) {
+      hash ^= std::uint64_t(std::llround(v * 64.f)) + 0x9e3779b97f4a7c15ull;
+      hash *= 1099511628211ull;
+    };
+    mix(b.center.x); mix(b.center.y); mix(b.center.z);
+    mix(b.size.x); mix(b.size.y); mix(b.size.z);
+  }
+  if (hash == h.mesh_hash && h.renderer.hasSceneMesh()) {
+    h.mesh_center = h.session.playerPos();
+    h.mesh_age = 0;
+    return;
+  }
+  h.mesh_hash = hash;
   gv::render::SceneMesh mesh =
       gv::render::buildSceneMesh(gv::render::renderBoxes(dl));
   static std::map<std::string, gv::render::TextureImage> tex_cache;
   std::vector<gv::render::TextureImage> textures;
+  std::set<std::string> seenTex;
   for (const auto& batch : mesh.batches) {
+    if (!seenTex.insert(batch.textureKey).second) continue;
     auto it = tex_cache.find(batch.textureKey);
     if (it == tex_cache.end())
       it = tex_cache.emplace(batch.textureKey,

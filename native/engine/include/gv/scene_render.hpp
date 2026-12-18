@@ -294,9 +294,43 @@ struct SceneMesh {
   std::vector<SceneVertex> vertices;
   std::vector<std::uint32_t> indices;
   std::vector<SceneBatch> batches;  // one draw per texture key
+  // Spatial cells (32 m grid): same merged geometry, grouped so the
+  // renderer frustum-culls whole off-screen cells instead of drawing
+  // the entire loaded area every frame (quality unchanged: every
+  // visible triangle is identical, only off-screen work is skipped).
+  struct Cell {
+    float min[3], max[3];
+    std::vector<SceneBatch> batches;
+  };
+  std::vector<Cell> cells;
   std::size_t boxes = 0;
   bool empty() const { return indices.empty(); }
 };
+// Frustum planes from a view-projection matrix (Vulkan clip z in
+// [0,w]). Plane: ax+by+cz+d >= 0 is inside.
+struct Frustum { float plane[6][4]; };
+inline Frustum frustumFromViewProj(const Mat4& vp) {
+  Frustum f{};
+  auto row = [&](int r, int c) { return vp.at(r, c); };
+  const int sign[6] = {1,-1,1,-1,0,-1};
+  const int axis[6] = {0,0,1,1,2,2};
+  for (int i = 0; i < 6; i++)
+    for (int c = 0; c < 4; c++)
+      f.plane[i][c] = (i == 4) ? row(2, c)
+                               : row(3, c) + sign[i] * row(axis[i], c);
+  return f;
+}
+inline bool cellVisible(const Frustum& f, const SceneMesh::Cell& cell) {
+  for (int i = 0; i < 6; i++) {
+    const float* p = f.plane[i];
+    // p-vertex: corner farthest along the plane normal.
+    float x = p[0] >= 0 ? cell.max[0] : cell.min[0];
+    float y = p[1] >= 0 ? cell.max[1] : cell.min[1];
+    float z = p[2] >= 0 ? cell.max[2] : cell.min[2];
+    if (p[0]*x + p[1]*y + p[2]*z + p[3] < 0) return false;
+  }
+  return true;
+}
 
 // One renderable declared object (session draw-list item).
 struct RenderBox {
@@ -373,9 +407,18 @@ struct Emitter {
     sv.color[2] = c.b / 255.f; sv.color[3] = c.a / 255.f;
     mesh.vertices.push_back(sv);
   }
+  std::vector<std::uint32_t>* triCache = nullptr;
+  std::string triCacheTex;
   void tri(std::uint32_t a, std::uint32_t b, std::uint32_t c) {
-    auto& idx = batchIdx[tex.empty() ? "none" : tex];
-    idx.insert(idx.end(), {a, b, c});
+    // Cache the batch vector: a std::map<std::string> lookup per
+    // triangle made mesh rebuilds cost ~13 ms on desktop (far more
+    // on a phone CPU) -- the periodic 8-10 FPS dip on area rebuild.
+    const std::string& key = tex.empty() ? "none" : tex;
+    if (triCache == nullptr || triCacheTex != key) {
+      triCache = &batchIdx[key];
+      triCacheTex = key;
+    }
+    triCache->push_back(a); triCache->push_back(b); triCache->push_back(c);
   }
   // Box, optional pitch about local X (roof slabs / awning).
   void box(float x, float y, float z, float sx, float sy, float sz,
@@ -398,7 +441,11 @@ struct Emitter {
         vert(x + l[0], y + py, z + pz, f.n[0], ny, nz,
              (cn[0]*0.5f+0.5f) * size[f.u], (cn[1]*0.5f+0.5f) * size[f.v], c);
       }
-      if (f.s > 0) { tri(base,base+1,base+2); tri(base,base+2,base+3); }
+      // Winding must match the outward normal on every face: the
+      // (u,v) corner order is left-handed for x/y faces, right-
+      // handed for z faces (verified numerically per shape).
+      bool flip = (na != 2) != (f.s < 0);
+      if (!flip) { tri(base,base+1,base+2); tri(base,base+2,base+3); }
       else { tri(base,base+2,base+1); tri(base,base+3,base+2); }
     }
   }
@@ -432,7 +479,7 @@ struct Emitter {
       vert(x + rx*std::sin(th), y - h/2, z + rz*std::cos(th),
            std::sin(th), 0.3f, std::cos(th), float(j)/seg*2, 0, c);
     }
-    for (int j = 0; j < seg; j++) tri(base, base+2+j, base+1+j);
+    for (int j = 0; j < seg; j++) tri(base, base+1+j, base+2+j);
     curPitch=0;
   }
   void cyl(float x, float y, float z, float rx, float rz, float h,
@@ -526,7 +573,14 @@ inline Color resolvePartColor(const RenderBox& o, const ScenePart& part) {
 inline SceneMesh buildSceneMesh(std::span<const RenderBox> boxes,
                                 std::size_t* skipped = nullptr) {
   SceneMesh mesh;
-  std::map<std::string, std::vector<std::uint32_t>> batchIdx;
+  mesh.vertices.reserve(boxes.size() * 96);
+  mesh.indices.reserve(boxes.size() * 144);
+  // 32 m spatial cells for frustum culling (see SceneMesh::Cell).
+  struct CellBuild {
+    std::map<std::string, std::vector<std::uint32_t>> batchIdx;
+    float min[3] = {1e30f,1e30f,1e30f}, max[3] = {-1e30f,-1e30f,-1e30f};
+  };
+  std::map<std::int64_t, CellBuild> cellBuild;
   for (const RenderBox& o : boxes) {
     if (!o.center.isFinite() || !o.size.isFinite() || o.size.x <= 0 ||
         o.size.y <= 0 || o.size.z <= 0) {
@@ -534,7 +588,24 @@ inline SceneMesh buildSceneMesh(std::span<const RenderBox> boxes,
       continue;
     }
     mesh.boxes++;
-    detail::Emitter e(mesh, batchIdx, o);
+    const std::int64_t cellKey =
+        (std::int64_t(std::floor(o.center.x / 16.f)) << 32) |
+        std::uint32_t(std::floor(o.center.z / 16.f));
+    CellBuild& cell = cellBuild[cellKey];
+    detail::Emitter e(mesh, cell.batchIdx, o);
+    const std::size_t vertStart = mesh.vertices.size();
+    // AABB expanded from the actually emitted vertices below, after
+    // the object is built (accurate for composites/rotated parts).
+    struct ExpandAabb {
+      SceneMesh& mesh; CellBuild& cell; std::size_t start;
+      ~ExpandAabb() {
+        for (std::size_t i = start; i < mesh.vertices.size(); i++)
+          for (int a = 0; a < 3; a++) {
+            cell.min[a] = std::min(cell.min[a], mesh.vertices[i].pos[a]);
+            cell.max[a] = std::max(cell.max[a], mesh.vertices[i].pos[a]);
+          }
+      }
+    } expand{mesh, cell, vertStart};
     float sx=o.size.x, sy=o.size.y, sz=o.size.z;
     if (!o.parts.empty()) {
       for (const ScenePart& part : o.parts) {
@@ -570,14 +641,20 @@ inline SceneMesh buildSceneMesh(std::span<const RenderBox> boxes,
       e.box(0,0,0,sx,sy,sz,o.color);
     }
   }
-  for (auto& [key, idx] : batchIdx) {
-    if (idx.empty()) continue;
-    SceneBatch batch;
-    batch.textureKey = key;
-    batch.firstIndex = std::uint32_t(mesh.indices.size());
-    batch.indexCount = std::uint32_t(idx.size());
-    mesh.indices.insert(mesh.indices.end(), idx.begin(), idx.end());
-    mesh.batches.push_back(std::move(batch));
+  for (auto& [cellKey, cell] : cellBuild) {
+    SceneMesh::Cell out;
+    for (int i = 0; i < 3; i++) { out.min[i] = cell.min[i]; out.max[i] = cell.max[i]; }
+    for (auto& [key, idx] : cell.batchIdx) {
+      if (idx.empty()) continue;
+      SceneBatch batch;
+      batch.textureKey = key;
+      batch.firstIndex = std::uint32_t(mesh.indices.size());
+      batch.indexCount = std::uint32_t(idx.size());
+      mesh.indices.insert(mesh.indices.end(), idx.begin(), idx.end());
+      out.batches.push_back(batch);
+      mesh.batches.push_back(std::move(batch));
+    }
+    if (!out.batches.empty()) mesh.cells.push_back(std::move(out));
   }
   return mesh;
 }

@@ -2427,15 +2427,33 @@ int VulkanRenderer::drawSceneFrame(const SceneFrame& frame) {
                          VK_INDEX_TYPE_UINT32);
     vkCmdPushConstants(cmd, sg.scene_pipeline_layout,
                        VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
-    for (const auto& batch : scene_mesh_.batches) {
+    // Frustum-cull spatial cells: identical visible geometry,
+    // off-screen cells are not vertex-processed at all. (Before:
+    // the whole loaded area -- 100k+ tris on FarmVerse -- was
+    // drawn every frame regardless of camera direction.)
+    const render::Frustum frustum =
+        render::frustumFromViewProj(frame.viewProj);
+    const std::string* boundTex = nullptr;
+    auto drawBatch = [&](const render::SceneBatch& batch) {
       auto it = sg.textures.find(batch.textureKey);
       if (it == sg.textures.end() || it->second.set == VK_NULL_HANDLE)
-        continue;
-      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              sg.scene_pipeline_layout, 0, 1,
-                              &it->second.set, 0, nullptr);
+        return;
+      if (boundTex == nullptr || *boundTex != batch.textureKey) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                sg.scene_pipeline_layout, 0, 1,
+                                &it->second.set, 0, nullptr);
+        boundTex = &batch.textureKey;
+      }
       vkCmdDrawIndexed(cmd, batch.indexCount, 1, batch.firstIndex, 0, 0);
       triangles += batch.indexCount / 3;
+    };
+    if (!scene_mesh_.cells.empty()) {
+      for (const auto& cell : scene_mesh_.cells) {
+        if (!render::cellVisible(frustum, cell)) continue;
+        for (const auto& batch : cell.batches) drawBatch(batch);
+      }
+    } else {
+      for (const auto& batch : scene_mesh_.batches) drawBatch(batch);
     }
   }
   if (gpu_skin) {
